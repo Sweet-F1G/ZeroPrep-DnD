@@ -3,9 +3,11 @@ import WebKit
 import AVFoundation
 import CFNetwork
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, AVSpeechSynthesizerDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, AVSpeechSynthesizerDelegate {
     var window: NSWindow!
     var webView: WKWebView!
+    var boardWindow: NSWindow?
+    var boardWebView: WKWebView?
     var server: Process?
     var started = false
     var startupFailed = false
@@ -44,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.setValue(false, forKey: "drawsBackground")
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 900), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Сказитель — ваш мастер за столом"
+        window.delegate = self
         window.minSize = NSSize(width: 900, height: 680)
         window.backgroundColor = NSColor(calibratedRed: 0.06, green: 0.10, blue: 0.08, alpha: 1)
         window.contentView = webView
@@ -147,11 +150,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         alert.runModal()
     }
     @objc func about() { showError("Сказитель 0.9.6\nГолосовой ведущий D&D. В установленной версии сохранения находятся в Library/Application Support/Skazitel/Saves; в переносной — рядом с приложением. Ключи API сохраняются в защищённой Связке ключей macOS.\n\nУчебный режим использует заготовленные ответы. Для свободной игры подключите модель.") }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+    func windowWillClose(_ notification: Notification) {
+        guard let closed = notification.object as? NSWindow else { return }
+        if closed === window {
+            NSApp.terminate(nil)
+        } else if closed === boardWindow {
+            boardWebView?.uiDelegate = nil
+            boardWebView?.navigationDelegate = nil
+            boardWebView = nil
+            boardWindow = nil
+        }
+    }
     func applicationWillTerminate(_ notification: Notification) {
         voice.stopSpeaking(at: .immediate)
         server?.terminationHandler = nil
         server?.terminate()
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let url = navigationAction.request.url, url.host == "127.0.0.1", url.port == baseURL?.port else { return nil }
+        if let existing = boardWindow, let existingView = boardWebView {
+            existing.makeKeyAndOrderFront(nil)
+            if existingView.url != url { existingView.load(URLRequest(url: url)) }
+            return nil
+        }
+        let bw = WKWebView(frame: .zero, configuration: configuration)
+        bw.uiDelegate = self
+        bw.navigationDelegate = self
+        bw.setValue(false, forKey: "drawsBackground")
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 740), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        win.title = "Сказитель — Игровое поле и Граф"
+        win.delegate = self
+        win.minSize = NSSize(width: 720, height: 520)
+        win.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.06, blue: 0.08, alpha: 1)
+        win.contentView = bw
+        win.center()
+        win.makeKeyAndOrderFront(nil)
+        boardWindow = win
+        boardWebView = bw
+        return bw
     }
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if baseURL == nil && navigationAction.request.url?.absoluteString == "about:blank" { decisionHandler(.allow); return }

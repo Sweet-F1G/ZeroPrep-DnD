@@ -295,6 +295,14 @@ test('maps & HTTP API v0.9.6: token move, fog brush, memory-graph, random gen, d
       body: JSON.stringify({ autoModelMode: 'bogus_mode' })
     });
     assert.equal(modeBad.status, 400);
+
+    // 8. Dedicated /board window & studio stylesheet serve cleanly on loopback with app-token
+    const boardHtmlRes = await fetch(`${baseUrl}/board`);
+    assert.equal(boardHtmlRes.status, 200);
+    const boardHtml = await boardHtmlRes.text();
+    assert.match(boardHtml, /name="app-token" content="[^"]+"/);
+    const studioCssRes = await fetch(`${baseUrl}/studio.css`);
+    assert.equal(studioCssRes.status, 200);
   } finally {
     try { proc.kill('SIGTERM'); } catch {}
     await rm(tmpDir, { recursive: true, force: true });

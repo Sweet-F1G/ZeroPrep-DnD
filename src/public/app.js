@@ -12,7 +12,8 @@ import {renderMemoryGraphView} from '/graph-view.mjs';
 let whisperMode=false, activeMapId=null, memoryGraphCache={key:'',graph:null};
 let activeSpeechRequest=null;
 let deliveryPlaying=false,refreshJob=null;
-let mapWindowFloating = localStorage.getItem('skazitel-map-floating') !== '0';
+let mapWindowFloating = false;
+let currentStage = localStorage.getItem('skazitel-stage') || 'chronicle';
 let mapWindowMinimized = false;
 let mapWindowMaximized = false;
 const speechPrefetch=new SpeechPrefetch((text,signal)=>loadSpeech(text,null,signal));
@@ -61,8 +62,10 @@ function scrollToLatest(){const target=current()?.pending?$('rollPanel'):$('jour
 function render(){
  applyTranslations();
  const c=current();$('campaigns').innerHTML=state.campaigns.map(x=>`<div class="campaign-item-row"><button class="campaign-item ${x.id===activeId?'active':''}" data-campaign="${x.id}">${esc(x.name)}<small>${x.characters.length} ${getLanguage()==='en'?'heroes':'героя'} · ${x.journal.length} ${t('eventsCount').toLowerCase()}</small></button><button class="campaign-delete-btn" data-delete-campaign="${x.id}" title="${getLanguage()==='en'?'Delete campaign':'Удалить партию'} «${esc(x.name)}»" aria-label="Delete «${esc(x.name)}»" type="button">✕</button></div>`).join('');
- $('providerDot').textContent=state.config.provider==='demo'?'◌':'●';$('welcome').hidden=!!c;$('table').hidden=!c;$('export').disabled=!c;$('undo').disabled=!c?.canUndo||busy;
- renderSessionCost(state.usage);renderListening();if(!c)return;
+ $('providerDot').textContent=state.config.provider==='demo'?'◌':'●';$('welcome').hidden=!!c;$('table').hidden=!c;document.body.classList.toggle('no-active-campaign',!c);$('export').disabled=!c;$('undo').disabled=!c?.canUndo||busy;
+ renderSessionCost(state.usage);renderListening();
+ if(!c){if(localStorage.getItem('skazitel-sidebar-collapsed')===null)document.body.classList.remove('sidebar-collapsed');return;}
+ if($('campaignBriefDrawer'))$('campaignBriefDrawer').hidden=true;$('crumbBriefBtn')?.setAttribute('aria-expanded','false');
  if(!c.characters.some(x=>x.id===selectedId))selectedId=c.characters[0]?.id;
  $('crumb').textContent=c.name;$('title').textContent=c.name;$('settingText').title=c.setting;$('settingText').textContent=c.sessionZero&&!c.sessionZero.complete?(state.config.provider==='demo'?(getLanguage()==='en'?`Session Zero · Question ${c.sessionZero.step+1} of 5`:`Нулевая сессия · ${c.sessionZero.step===5?'проверка договорённостей':`вопрос ${c.sessionZero.step+1} из 5`} · отвечайте голосом или текстом`):(getLanguage()==='en'?'Adventure Prep · Discuss the world and heroes with the DM':'Подготовка приключения · Обсудите мир и героев с Мастером')):c.setting;
  const autoActive=state.config.provider!=='demo'&&state.config.autoModelMode&&state.config.autoModelMode!=='off';
@@ -96,7 +99,9 @@ function render(){
  $('send').disabled=busy||!!c.pending||!!c.proposals.length;$('message').disabled=!!c.pending||!!c.proposals.length;$('mic').disabled=busy;
  renderCampaignResume(c);
  renderCombatTracker();
+ renderPartyRibbon(c);
  renderTacticalHud();
+ autoCollapseSidebarFor13Inch();
  const mapCount=c.maps?.length||0,currentMapHash=(c.maps||[]).map(m=>`${m.id}:${(m.tokens||[]).map(t=>`${t.id}@${t.x},${t.y}`).join(';')}:${m.terrain?.length||0}:${m.fogOfWar?'1':'0'}`).join('|');
  if(lastKnownMapHash&&lastKnownMapHash!==currentMapHash&&mapCount>0){
   if(!tacticalHudOpen){toggleTacticalHud(true);switchHudTab('map');}
@@ -982,16 +987,8 @@ function setMapZoomMode(mode){
  if(tacticalHudOpen && activeHudTab === 'map') renderHudMap();
 }
 
-function toggleHudWide(forceState){
- hudWideMode = forceState !== undefined ? forceState : !hudWideMode;
- localStorage.setItem('skazitel-hud-wide', String(hudWideMode));
- document.querySelector('.table-grid')?.classList.toggle('wide-hud', tacticalHudOpen && hudWideMode);
- const btn = $('toggleHudWide');
- if(btn){
-  btn.classList.toggle('active', hudWideMode);
-  btn.textContent = hudWideMode ? '⤡' : '⤢';
-  btn.title = hudWideMode ? 'Компактный дисплей стола (W)' : 'Развернуть широкий дисплей карты (W)';
- }
+function toggleHudWide(){
+ setStage(currentStage==='board'?'split':'board');
 }
 
 function getCellTerrainClass(tokens){
@@ -1084,37 +1081,59 @@ function getTokenIcon(token){
  return '◇';
 }
 
+function renderPartyRibbon(c){
+ const el=$('partyRibbon');if(!el||!c)return;
+ const combat=c.initiative;
+ const show=currentStage!=='chronicle'&&c.characters?.length>0;
+ el.hidden=!show;
+ if(!show)return;
+ el.innerHTML=(c.characters||[]).map(h=>{
+  const pct=h.maxHp>0?Math.max(0,Math.min(100,Math.round((h.hp/h.maxHp)*100))):0;
+  const isTurn=Boolean(combat?.active&&combat.combatants?.[combat.turnIndex]?.characterId===h.id);
+  const portrait=c.images?.findLast(i=>i.status==='ready'&&i.kind==='portrait'&&i.characterId===h.id);
+  return `<button type="button" class="hero-ribbon-chip ${h.id===selectedId?'is-selected':''} ${isTurn?'is-turn':''}" data-ribbon-hero="${esc(h.id)}" title="Выбрать героя · КД ${h.ac} · ОЗ ${h.hp}/${h.maxHp}">
+   ${portrait?`<img class="hrc-portrait" src="/images/${portrait.file}" alt="">`:''}
+   <span class="hrc-name">${esc(h.name)}</span>
+   <span class="hrc-meta">КД ${h.ac}</span>
+   <span class="hrc-hp">${h.hp}/${h.maxHp}</span>
+   <span class="hrc-bar"><i style="width:${pct}%"></i></span>
+   ${h.concentration?`<span class="hrc-conc">✦ ${esc(h.concentration)}</span>`:''}
+  </button>`;
+ }).join('');
+ el.querySelectorAll('[data-ribbon-hero]').forEach(btn=>{
+  btn.addEventListener('click',()=>{if(!busy&&!recording){selectedId=btn.dataset.ribbonHero;render();}});
+ });
+}
+function openSeparateBoardWindow(){
+ const w=window.open('/board','skazitel-board','width=1080,height=740,resizable=yes,scrollbars=yes');
+ if(!w)toast('Разрешите всплывающие окна для открытия отдельной доски.');
+}
+function setStage(stage){
+ if(!['chronicle','split','board','diary'].includes(stage))stage='chronicle';
+ currentStage=stage;
+ localStorage.setItem('skazitel-stage',stage);
+ document.body.dataset.stage=stage;
+ document.querySelectorAll('#stageSwitcher [data-stage]').forEach(b=>b.classList.toggle('active',b.dataset.stage===stage));
+ tacticalHudOpen=stage!=='chronicle';
+ const hud=$('tacticalHud');
+ if(hud){
+  hud.classList.remove('floating-window');
+  hud.hidden=!tacticalHudOpen;
+ }
+ $('toggleTacticalHud')?.classList.toggle('active',tacticalHudOpen);
+ const tabsEl=hud?.querySelector('.hud-tabs');
+ if(tabsEl)tabsEl.hidden=(stage==='board'||stage==='diary');
+ if(stage==='board')switchHudTab('map');
+ else if(stage==='diary')switchHudTab('diary');
+ else if(stage==='split')renderTacticalHud();
+ renderPartyRibbon(current());
+}
 function toggleTacticalHud(forceState){
- const next = forceState !== undefined ? forceState : !tacticalHudOpen;
- tacticalHudOpen = next;
- const grid = document.querySelector('.table-grid');
- const hud = $('tacticalHud');
- $('toggleTacticalHud')?.classList.toggle('active', tacticalHudOpen);
-
- if(!tacticalHudOpen){
-  if(hud) hud.hidden = true;
-  grid?.classList.remove('split-mode');
-  grid?.classList.remove('wide-hud');
-  return;
- }
-
- if(mapWindowFloating){
-  hud?.classList.add('floating-window');
-  grid?.classList.remove('split-mode');
-  grid?.classList.remove('wide-hud');
-  applySavedMapWindowGeometry();
-  if(hud) hud.hidden = false;
-  const mb = $('hudMinibar');
-  if(mb) mb.hidden = true;
-  mapWindowMinimized = false;
- } else {
-  hud?.classList.remove('floating-window');
-  grid?.classList.add('split-mode');
-  grid?.classList.toggle('wide-hud', hudWideMode);
-  if(hud) hud.hidden = false;
- }
-
- renderTacticalHud();
+ if(forceState===false){setStage('chronicle');return;}
+ if(forceState===true){setStage(currentStage==='chronicle'?'split':currentStage);return;}
+ if(currentStage==='chronicle')setStage('split');
+ else if(currentStage==='split')setStage('board');
+ else setStage('chronicle');
 }
 
 function setMapWindowMode(floating){
@@ -1666,6 +1685,28 @@ if(localStorage.getItem('skazitel-sidebar-collapsed') === 'true'){
  document.body.classList.add('sidebar-collapsed');
  $('toggleSidebar')?.classList.add('active');
 }
+function autoCollapseSidebarFor13Inch(){
+ if(current()&&localStorage.getItem('skazitel-sidebar-collapsed')===null&&window.innerWidth<=1400){
+  document.body.classList.add('sidebar-collapsed');
+  $('toggleSidebar')?.classList.add('active');
+ }
+}
+document.querySelectorAll('#stageSwitcher [data-stage]').forEach(btn=>{
+ btn.addEventListener('click',()=>setStage(btn.dataset.stage));
+});
+$('popoutBoardBtn')?.addEventListener('click',openSeparateBoardWindow);
+$('hudPopoutBtn')?.addEventListener('click',openSeparateBoardWindow);
+$('crumbBriefBtn')?.addEventListener('click',e=>{
+ e.stopPropagation();
+ const d=$('campaignBriefDrawer');if(!d)return;
+ const next=!d.hidden;d.hidden=next;
+ $('crumbBriefBtn').setAttribute('aria-expanded',String(!next));
+});
+$('closeBriefBtn')?.addEventListener('click',()=>{
+ const d=$('campaignBriefDrawer');if(d)d.hidden=true;
+ $('crumbBriefBtn')?.setAttribute('aria-expanded','false');
+});
+setStage(currentStage);
 if(hudWideMode){
  $('toggleHudWide')?.classList.add('active');
  if($('toggleHudWide')) $('toggleHudWide').textContent = '⤡';
@@ -2565,7 +2606,7 @@ async function startVisionCamera() {
       video.play().catch(() => {});
     }
     if ($('visionIndicatorBtn')) $('visionIndicatorBtn').classList.remove('off');
-    if ($('visionLabel')) $('visionLabel').textContent = 'Зрение стола';
+    if ($('visionLabel')) $('visionLabel').textContent = t('visionOn');
     if ($('visionToggleInput')) $('visionToggleInput').checked = true;
     if ($('visionSummaryText')) $('visionSummaryText').textContent = 'Камера подключена. Наблюдение за столом активно.';
     if (visionTimer) clearInterval(visionTimer);
@@ -2595,7 +2636,7 @@ function stopVisionCamera(disableSettings = true) {
   if (video) video.srcObject = null;
   latestVisionObservation = '';
   if ($('visionIndicatorBtn')) $('visionIndicatorBtn').classList.add('off');
-  if ($('visionLabel')) $('visionLabel').textContent = 'Зрение выкл';
+  if ($('visionLabel')) $('visionLabel').textContent = t('visionOff');
   if ($('visionToggleInput')) $('visionToggleInput').checked = false;
   if ($('visionSummaryText')) $('visionSummaryText').textContent = 'Зрение Мастера отключено.';
   if (disableSettings && state?.config?.vision !== 'off') {

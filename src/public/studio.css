@@ -1,0 +1,853 @@
+/* ==========================================================================
+   SKAZITEL STUDIO UI v0.9.6 — 13-INCH SPACE-MAXIMIZED ARCHITECTURE
+   Grounded in Obsidian, Charcoal & Burnished Antique Brass
+   ========================================================================== */
+
+:root {
+  --studio-bg: #0b0d12;
+  --studio-surface: #12161f;
+  --studio-surface-2: #181e29;
+  --studio-surface-3: #1f2735;
+  --studio-border: rgba(212, 163, 89, 0.15);
+  --studio-border-strong: rgba(212, 163, 89, 0.36);
+  --studio-gold: #d4a359;
+  --studio-gold-soft: rgba(212, 163, 89, 0.14);
+  --studio-ink: #eef0f4;
+  --studio-ink-muted: #94a0b4;
+  --studio-radius: 10px;
+}
+
+[data-theme="light"] {
+  --studio-bg: #f1ece1;
+  --studio-surface: #faf7f0;
+  --studio-surface-2: #efe9dc;
+  --studio-surface-3: #e5decb;
+  --studio-border: rgba(130, 96, 44, 0.16);
+  --studio-border-strong: rgba(130, 96, 44, 0.38);
+  --studio-gold: #8c6223;
+  --studio-gold-soft: rgba(140, 98, 35, 0.12);
+  --studio-ink: #1b1915;
+  --studio-ink-muted: #5c5447;
+}
+
+html, body {
+  background: var(--studio-bg) !important;
+  color: var(--studio-ink);
+}
+
+/* --------------------------------------------------------------------------
+   COMPACT SIDEBAR (212px + smooth collapse to reclaim 13" space)
+   -------------------------------------------------------------------------- */
+.sidebar {
+  width: 212px !important;
+  padding: 14px 12px !important;
+  background: var(--studio-surface) !important;
+  border-right: 1px solid var(--studio-border) !important;
+}
+
+.sidebar .table-note {
+  display: none !important;
+}
+
+main {
+  margin-left: 212px !important;
+  min-height: 100vh;
+}
+
+body.sidebar-collapsed .sidebar {
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+body.sidebar-collapsed main {
+  margin-left: 0 !important;
+}
+
+body.sidebar-collapsed .composer {
+  left: 0 !important;
+}
+
+/* --------------------------------------------------------------------------
+   UNIFIED 46px STUDIO HEADER BAR
+   -------------------------------------------------------------------------- */
+main > header {
+  position: sticky;
+  top: 0;
+  z-index: 90;
+  height: 46px;
+  min-height: 46px;
+  padding: 0 14px !important;
+  background: rgba(14, 17, 24, 0.92) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid var(--studio-border) !important;
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+[data-theme="light"] main > header {
+  background: rgba(250, 247, 240, 0.92) !important;
+}
+
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.crumb-brief-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--studio-ink);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 240px;
+  min-width: 0;
+}
+
+.crumb-brief-btn:hover,
+.crumb-brief-btn[aria-expanded="true"] {
+  background: var(--studio-surface-2);
+  border-color: var(--studio-border);
+}
+
+#crumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-mini-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--studio-gold-soft);
+  border: 1px solid var(--studio-border-strong);
+  color: var(--studio-gold);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Center Stage Segmented Switcher */
+.stage-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--studio-surface-2);
+  border: 1px solid var(--studio-border);
+  flex-shrink: 0;
+}
+
+.stage-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--studio-ink-muted);
+  font-family: var(--font-ui, sans-serif);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.stage-tab:hover {
+  color: var(--studio-ink);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.stage-tab.active {
+  background: var(--studio-gold-soft);
+  color: var(--studio-gold);
+  box-shadow: inset 0 0 0 1px var(--studio-border-strong);
+  font-weight: 600;
+}
+
+.stage-popout-btn {
+  appearance: none;
+  border: none;
+  border-left: 1px solid var(--studio-border);
+  margin-left: 2px;
+  padding: 4px 9px;
+  background: transparent;
+  color: var(--studio-ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 0 6px 6px 0;
+  white-space: nowrap;
+}
+
+.stage-popout-btn:hover {
+  color: var(--studio-gold);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.studio-pill-btn,
+.header-actions > button,
+.ambient-btn,
+.view-menu > summary {
+  min-height: 30px !important;
+  height: 30px;
+  padding: 0 9px !important;
+  font-size: 12px !important;
+  border-radius: 7px !important;
+  border: 1px solid var(--studio-border) !important;
+  background: var(--studio-surface-2) !important;
+  color: var(--studio-ink) !important;
+}
+
+.studio-pill-btn:hover,
+.header-actions > button:hover,
+.ambient-btn:hover,
+.view-menu > summary:hover {
+  border-color: var(--studio-border-strong) !important;
+  background: var(--studio-surface-3) !important;
+}
+
+/* Brief Drawer (replaces permanent 140px banner) */
+.campaign-brief-drawer {
+  margin: 8px 16px 0;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--studio-surface);
+  border: 1px solid var(--studio-border-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.campaign-brief-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.campaign-brief-head h1 {
+  font-family: var(--font-display, Georgia, serif);
+  font-size: 20px !important;
+  margin: 0 0 3px;
+}
+
+.campaign-brief-head p {
+  font-size: 12.5px !important;
+  color: var(--studio-ink-muted);
+  margin: 0;
+}
+
+.campaign-resume {
+  margin: 6px 0 0 !important;
+  padding: 8px 12px !important;
+  border-radius: 8px;
+}
+
+.scene-art img {
+  max-height: 220px;
+  border-radius: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   HERO WORKSPACE LAYOUT & STAGE MODES (13" ZERO-OVERLAP ERGONOMICS)
+   -------------------------------------------------------------------------- */
+#table[hidden],
+.party-ribbon-mode[hidden],
+.campaign-brief-drawer[hidden],
+.tactical-hud[hidden],
+.hud-panel[hidden] {
+  display: none !important;
+}
+
+body.no-active-campaign #stageSwitcher,
+body.no-active-campaign #crumbBriefBtn,
+body.no-active-campaign #undo,
+body.no-active-campaign #campaignTools {
+  display: none !important;
+}
+
+#table {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 46px);
+  padding-bottom: 94px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.combat-tracker-bar {
+  margin: 6px 14px 0 !important;
+  padding: 5px 10px !important;
+  border-radius: 8px !important;
+  flex-shrink: 0;
+}
+
+/* Compact Horizontal Party Ribbon shown in Split & Full Board stages */
+.party-ribbon-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  overflow-x: auto;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+}
+
+.hero-ribbon-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--studio-surface-2);
+  border: 1px solid var(--studio-border);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hero-ribbon-chip.is-selected {
+  border-color: var(--studio-gold);
+  box-shadow: 0 0 0 1px var(--studio-gold-soft);
+}
+
+.hero-ribbon-chip.is-turn {
+  border-color: #eab308;
+}
+
+.hrc-portrait {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1px solid var(--studio-gold);
+}
+
+.hrc-name { font-weight: 600; }
+.hrc-meta { color: var(--studio-ink-muted); font-family: var(--font-mono, monospace); font-size: 11px; }
+.hrc-hp { font-family: var(--font-mono, monospace); font-weight: 600; color: #34d399; font-size: 11.5px; }
+.hrc-bar { width: 38px; height: 4px; border-radius: 99px; background: rgba(255,255,255,0.1); overflow: hidden; display: inline-block; }
+.hrc-bar > i { display: block; height: 100%; background: #34d399; }
+.hrc-conc { font-size: 10.5px; color: #c4b5fd; }
+
+/* Main Grid Canvas */
+.table-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px 14px !important;
+  gap: 10px !important;
+  display: grid !important;
+}
+
+/* Stage 1: Chronicle Focus (Chronicle 1fr + Right Party 280px) */
+body[data-stage="chronicle"] .table-grid {
+  grid-template-columns: minmax(0, 1fr) 280px !important;
+}
+body[data-stage="chronicle"] #splitResizerLeft,
+body[data-stage="chronicle"] #splitResizerRight,
+body[data-stage="chronicle"] #tacticalHud,
+body[data-stage="chronicle"] #partyRibbon {
+  display: none !important;
+}
+
+/* Stage 2: Split Side-by-Side (Chronicle 44% + Board 56%, Heroes in Top Ribbon) */
+body[data-stage="split"] .table-grid {
+  grid-template-columns: minmax(310px, 44%) 6px minmax(0, 1fr) !important;
+}
+body[data-stage="split"] .party,
+body[data-stage="split"] #splitResizerRight {
+  display: none !important;
+}
+body[data-stage="split"] #tacticalHud {
+  display: flex !important;
+}
+
+/* Stage 3 & Stage 4: Full-Stage Board OR Full-Stage Knowledge Graph */
+body[data-stage="board"] .table-grid,
+body[data-stage="diary"] .table-grid {
+  grid-template-columns: 1fr !important;
+}
+body[data-stage="board"] .story,
+body[data-stage="board"] .party,
+body[data-stage="board"] #splitResizerLeft,
+body[data-stage="board"] #splitResizerRight,
+body[data-stage="diary"] .story,
+body[data-stage="diary"] .party,
+body[data-stage="diary"] #splitResizerLeft,
+body[data-stage="diary"] #splitResizerRight {
+  display: none !important;
+}
+body[data-stage="board"] #tacticalHud,
+body[data-stage="diary"] #tacticalHud {
+  display: flex !important;
+}
+
+/* Sleek Story Feed Entries */
+.story {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.panel-heading {
+  font-size: 10.5px !important;
+  letter-spacing: 0.1em;
+  padding: 2px 2px 6px !important;
+  margin-bottom: 6px !important;
+}
+
+.entry {
+  padding: 13px 16px !important;
+  margin-bottom: 10px !important;
+  border-radius: 10px !important;
+  background: var(--studio-surface) !important;
+  border: 1px solid var(--studio-border) !important;
+}
+
+.entry.assistant {
+  border-left: 3px solid var(--studio-gold) !important;
+}
+
+.entry.assistant p {
+  font-size: 15px !important;
+  line-height: 1.66 !important;
+  max-width: 72ch;
+}
+
+/* Sleek Party Cards in Chronicle Mode */
+.party {
+  min-height: 0;
+  overflow-y: auto;
+  padding-left: 2px;
+}
+
+#characters {
+  display: flex !important;
+  flex-direction: column;
+  gap: 8px !important;
+}
+
+#characters .hero {
+  display: grid !important;
+  grid-template-columns: 52px minmax(0, 1fr) !important;
+  grid-template-rows: auto auto !important;
+  gap: 6px 10px !important;
+  padding: 9px !important;
+  border-radius: 10px !important;
+  background: var(--studio-surface) !important;
+  border: 1px solid var(--studio-border) !important;
+}
+
+#characters .hero.selected {
+  border-color: var(--studio-gold) !important;
+  box-shadow: 0 0 0 1px var(--studio-gold-soft) !important;
+}
+
+#characters .portrait-button {
+  width: 52px !important;
+  height: 56px !important;
+  font-size: 20px !important;
+}
+
+#characters .portrait-button img {
+  width: 52px;
+  height: 56px;
+}
+
+#characters .hero-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 5px;
+}
+
+#characters .hero-actions button {
+  flex: 1;
+  padding: 4px 6px !important;
+  font-size: 11px !important;
+  border-radius: 6px !important;
+}
+
+/* Integrated Unified Stage HUD (Zero Floating Window Clutter) */
+.tactical-hud {
+  position: static !important;
+  width: auto !important;
+  height: auto !important;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--studio-surface) !important;
+  border: 1px solid var(--studio-border) !important;
+  border-radius: 11px !important;
+  overflow: hidden;
+  box-shadow: none !important;
+}
+
+.hud-header {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 5px 10px !important;
+  min-height: 36px;
+  background: var(--studio-surface-2) !important;
+  border-bottom: 1px solid var(--studio-border) !important;
+  cursor: default !important;
+}
+
+.apple-window-traffic-lights,
+#hudWindowTitle,
+#hudPopoutBtn,
+#toggleHudDockMode,
+#toggleHudWide,
+.apple-resize-grip,
+#hudMinibar {
+  display: none !important;
+}
+
+.hud-tabs {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center;
+  gap: 4px;
+  width: auto !important;
+  flex-shrink: 0;
+}
+
+.hud-tab {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap !important;
+  width: auto !important;
+  height: 27px !important;
+  font-size: 11.5px !important;
+  padding: 0 8px !important;
+  border-radius: 6px !important;
+}
+
+body[data-stage="split"] .hud-tab {
+  padding: 0 7px !important;
+  font-size: 11px !important;
+}
+
+.hud-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+
+.hud-zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: nowrap;
+}
+
+.hud-mini-btn {
+  padding: 3px 7px !important;
+  font-size: 11px !important;
+  border-radius: 6px !important;
+  white-space: nowrap;
+}
+
+body[data-stage="split"] .hud-mini-btn {
+  padding: 2px 6px !important;
+  font-size: 10.5px !important;
+}
+
+.hud-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 10px !important;
+}
+
+.hud-body .tb-wrapper {
+  gap: 6px !important;
+}
+
+.hud-body .tactical-map-head {
+  margin-bottom: 4px !important;
+}
+
+.hud-body .tb-toolbar {
+  padding: 4px 6px !important;
+}
+
+.tactical-map-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 11.5px !important;
+  line-height: 1.4 !important;
+  color: var(--studio-ink-muted) !important;
+  margin: 0 0 6px !important;
+}
+
+.mg-canvas-wrap {
+  max-height: calc(100vh - 285px);
+}
+
+.mg-svg {
+  width: 100%;
+  height: min(350px, calc(100vh - 295px)) !important;
+  display: block;
+}
+
+/* Move transient toasts cleanly above composer edge, never blocking headers */
+.toast {
+  top: auto !important;
+  bottom: 102px !important;
+  right: 16px !important;
+  left: auto !important;
+  transform: none !important;
+  max-width: 340px;
+  z-index: 2000;
+}
+
+/* --------------------------------------------------------------------------
+   SLIM 2-ROW UNIFIED COMPOSER (reclaims +60px height, overrides media grids)
+   -------------------------------------------------------------------------- */
+@media (min-width: 1px) {
+  .composer {
+    position: fixed !important;
+    bottom: 0 !important;
+    right: 0 !important;
+    left: 212px !important;
+    padding: 7px 16px 9px !important;
+    background: rgba(14, 17, 24, 0.94) !important;
+    border-top: 1px solid var(--studio-border) !important;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 5px !important;
+  }
+  [data-theme="light"] .composer {
+    background: rgba(250, 247, 240, 0.95) !important;
+  }
+}
+
+.composer-meta-row {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+  width: 100%;
+  flex-wrap: nowrap;
+}
+
+.composer-meta-left,
+.composer-meta-right {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.composer-meta-left {
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--studio-ink-muted);
+}
+
+.composer-meta-left #status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.composer select,
+.composer input[type="checkbox"] {
+  width: auto !important;
+  margin: 0 !important;
+}
+
+.composer-meta-row select#listeningMode {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--studio-surface-2);
+  border: 1px solid var(--studio-border);
+  color: var(--studio-ink);
+  flex-shrink: 0;
+}
+
+.composer #listenState {
+  display: none !important;
+}
+
+.composer .voice-toggle {
+  padding: 2px 6px !important;
+  font-size: 11.5px !important;
+  white-space: nowrap;
+}
+
+.composer-hint {
+  display: none !important;
+}
+
+.compose-row {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  width: 100% !important;
+  gap: 7px !important;
+}
+
+.compose-row select#speaker {
+  flex: 0 0 auto !important;
+  width: 126px !important;
+  height: 40px !important;
+  padding: 0 8px !important;
+  font-size: 12.5px !important;
+  border-radius: 8px !important;
+}
+
+.compose-row textarea#message {
+  flex: 1 1 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  min-height: 40px !important;
+  height: 40px !important;
+  max-height: 84px;
+  margin: 0 !important;
+  padding: 9px 12px !important;
+  font-size: 13.5px !important;
+  border-radius: 8px !important;
+  line-height: 1.35;
+}
+
+.mic, .send {
+  flex: 0 0 auto !important;
+  width: 44px !important;
+  min-width: 44px !important;
+  height: 40px !important;
+  margin: 0 !important;
+  border-radius: 8px !important;
+}
+
+.mic small {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   DEDICATED SEPARATE BOARD WINDOW (/board)
+   -------------------------------------------------------------------------- */
+.bw-body {
+  margin: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--studio-bg);
+}
+
+.bw-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-surface);
+}
+
+.bw-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.bw-spark { color: var(--studio-gold); }
+
+.bw-combat-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  color: #fca5a5;
+}
+
+.bw-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.bw-party-strip {
+  display: flex;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--studio-border);
+  background: var(--studio-surface-2);
+  overflow-x: auto;
+}
+
+.bw-stage {
+  margin-left: 0 !important;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px;
+}
+
+.bw-map-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.bw-map-tab {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-surface-2);
+  color: var(--studio-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.bw-map-tab.active {
+  border-color: var(--studio-gold);
+  background: var(--studio-gold-soft);
+  color: var(--studio-gold);
+}
+
+/* Responsive tweak on 13" or narrower */
+@media (max-width: 1320px) {
+  .stage-tab { padding: 4px 8px; font-size: 11.5px; }
+  .crumb-brief-btn { max-width: 165px; }
+  .ambient-btn #ambientCurrentLabel { display: none; }
+}

@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="app-token" content="__APP_TOKEN__">
+  <title>Сказитель — Игровое поле и Граф</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/table-design.css">
+  <link rel="stylesheet" href="/board.css">
+  <link rel="stylesheet" href="/studio.css">
+  <script>
+    (function(){
+      try {
+        var t = localStorage.getItem('skazitel-color-theme');
+        if (!t) {
+          var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          t = prefersDark ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', t);
+      } catch(e){}
+    })();
+  </script>
+  <script src="/board-window.mjs" type="module"></script>
+</head>
+<body class="bw-body">
+  <header class="bw-header">
+    <div class="bw-brand">
+      <span class="bw-spark">✦</span>
+      <strong id="bwCampaignTitle">Игровое поле</strong>
+      <span class="bw-combat-pill" id="bwCombatPill" hidden>⚔️ Бой</span>
+    </div>
+    <div class="stage-segmented" role="tablist">
+      <button type="button" class="stage-tab active" data-bw-tab="board">Игровое поле</button>
+      <button type="button" class="stage-tab" data-bw-tab="graph">Граф мира и клятвы</button>
+    </div>
+    <div class="bw-actions">
+      <button type="button" class="studio-pill-btn" id="bwFogBtn" title="Туман войны">Туман</button>
+      <button type="button" class="studio-pill-btn" id="bwWorldBtn" title="Сгенерировать карту региона">Карта мира</button>
+      <button type="button" class="studio-pill-btn" id="bwTacticalBtn" title="Сгенерировать тактическую сцену">Новая доска</button>
+      <button type="button" class="studio-pill-btn" id="bwFitBtn" title="Подогнать масштаб">Вписать</button>
+    </div>
+  </header>
+  <div id="bwPartyStrip" class="bw-party-strip"></div>
+  <main class="bw-stage">
+    <section id="bwBoardPane" class="bw-pane active">
+      <div id="bwMapTabs" class="bw-map-tabs"></div>
+      <div id="bwBoardMount" class="bw-board-mount"></div>
+    </section>
+    <section id="bwGraphPane" class="bw-pane" hidden>
+      <div id="bwGraphMount" class="bw-graph-mount"></div>
+    </section>
+  </main>
+  <div id="bwToast" class="toast" role="alert" hidden></div>
+</body>
+</html>

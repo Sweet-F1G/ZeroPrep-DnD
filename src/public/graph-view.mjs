@@ -36,8 +36,11 @@ function layoutGraphNodes(nodes, edges, width = 560, height = 340) {
 
   if (hubs.length === 1) {
     pos.set(hubs[0].id, { x: cx, y: cy, r: 22 });
+  } else if (hubs.length === 2) {
+    pos.set(hubs[0].id, { x: cx - 95, y: cy, r: 22 });
+    pos.set(hubs[1].id, { x: cx + 95, y: cy, r: 22 });
   } else {
-    const innerR = Math.min(width, height) * 0.19;
+    const innerR = Math.min(width, height) * 0.22;
     hubs.forEach((n, i) => {
       const a = (i / hubs.length) * Math.PI * 2 - Math.PI / 2;
       pos.set(n.id, {

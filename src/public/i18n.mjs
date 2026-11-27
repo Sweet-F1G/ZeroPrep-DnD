@@ -69,6 +69,11 @@ export const translations = {
     resumeReaction: "▶ Возобновить отсчёт",
 
     // Tactical HUD / Map Window
+    stageChronicle: "Хроника",
+    stageSplit: "Доска + Чат",
+    stageBoard: "Вся доска",
+    stageGraph: "Граф",
+    stagePopout: "↗ Окно",
     hudMapTab: "🗺️ Карта",
     hudDiaryTab: "📜 Дневник мира",
     hudInventoryTab: "🎒 Снаряжение",
@@ -100,6 +105,8 @@ export const translations = {
     stopVoice: "✋ Перебить мастера",
     whisperBtn: "Шёпот",
     autoVoice: "Озвучивать",
+    visionOn: "Зрение",
+    visionOff: "Зрение выкл",
     liveMicBtn: "🎙 Включить микрофон",
     composerPlaceholder: "Что делает ваш герой? Или запишите реплику кнопкой микрофона.",
     composerHint: "Пробел: нажать — перебить, удерживать — говорить в режиме по кнопке. В текстовом поле пробел вводит текст. ⌘ / Ctrl + Enter — отправить · v0.9.6",
@@ -195,6 +202,11 @@ export const translations = {
     resumeReaction: "▶ Resume countdown",
 
     // Tactical HUD / Map Window
+    stageChronicle: "Chronicle",
+    stageSplit: "Board + Chat",
+    stageBoard: "Full Board",
+    stageGraph: "Graph",
+    stagePopout: "↗ Window",
     hudMapTab: "🗺️ Map",
     hudDiaryTab: "📜 World Diary",
     hudInventoryTab: "🎒 Inventory",
@@ -226,6 +238,8 @@ export const translations = {
     stopVoice: "✋ Interrupt DM",
     whisperBtn: "Whisper",
     autoVoice: "Voice Narration",
+    visionOn: "Vision",
+    visionOff: "Vision off",
     liveMicBtn: "🎙 Enable Mic",
     composerPlaceholder: "What does your hero do? Or record your line using the mic button.",
     composerHint: "Space: tap to interrupt, hold to speak in push-to-talk mode. In text area, Space types. ⌘ / Ctrl + Enter — send · v0.9.6",

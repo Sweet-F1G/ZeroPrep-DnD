@@ -226,7 +226,17 @@ export function renderTabletopBoard(container, opts = {}) {
   const scaleFeet = Number(map.scaleFeet) || (world ? 5 : 5);
   const unitLabel = world ? 'миль' : 'фт';
   const unitStep = world ? Math.max(1, Number(map.scaleMiles) || 5) : scaleFeet;
-  const cellSize = zoomFit ? Math.max(28, Math.min(48, Math.floor(420 / Math.max(w, h)))) : 46;
+  const availW = Math.max(280, (container.clientWidth || (interactive ? 680 : 480)) - 48);
+  const hudBody = container.closest?.('.hud-body');
+  const bwStage = container.closest?.('.bw-stage');
+  const maxH = bwStage
+    ? Math.max(300, (window.innerHeight || 740) - 275)
+    : hudBody
+      ? Math.max(240, (hudBody.clientHeight || 560) - 220)
+      : (document.body.dataset.stage === 'board' ? 375 : 330);
+  const cellSize = zoomFit
+    ? Math.max(22, Math.min(54, Math.floor(availW / w), Math.floor(maxH / h)))
+    : 50;
 
   const revealedSet = new Set(map.revealedCells || []);
   const heroTokens = (map.tokens || []).filter(t => t.kind === 'hero');
@@ -327,7 +337,7 @@ export function renderTabletopBoard(container, opts = {}) {
       if (!rev) titleParts.push('Туман войны');
       cellsHtml += `<div class="${cls}" data-x="${x}" data-y="${y}" title="${esc(titleParts.join(' · '))}">
         ${ter ? (terrainSVG(ter.type) || `<span class="tb-ter-emoji">${terMeta?.icon || ''}</span>`) : ''}
-        ${ter?.label ? `<span class="tb-ter-label">${esc(ter.label)}</span>` : ''}
+        ${world && ter?.label ? `<span class="tb-ter-label">${esc(ter.label)}</span>` : ''}
       </div>`;
     }
   }
@@ -435,10 +445,10 @@ export function renderTabletopBoard(container, opts = {}) {
     </div>
     ${inspectorHtml}
     <div class="tb-legend">
-      <span><i class="tb-dot hero"></i> Герои</span>
-      <span><i class="tb-dot enemy"></i> Враги</span>
-      <span><i class="tb-dot npc"></i> NPC</span>
-      <span><i class="tb-dot object"></i> Объекты</span>
+      <span><i class="tb-dot tb-dot-hero"></i> Герои</span>
+      <span><i class="tb-dot tb-dot-enemy"></i> Враги</span>
+      <span><i class="tb-dot tb-dot-npc"></i> NPC</span>
+      <span><i class="tb-dot tb-dot-object"></i> Объекты</span>
       ${world ? `<span><i class="tb-line-sample"></i> Тракт / Река</span>` : ''}
     </div>
   </div>`;
