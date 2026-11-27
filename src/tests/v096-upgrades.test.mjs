@@ -15,6 +15,7 @@ import { memoryContext } from '../memory.mjs';
 import { estimateCost } from '../cost.mjs';
 import { buildSystem } from '../prompts.mjs';
 import { gameMap, moveMapToken } from '../maps.mjs';
+import { resolveSceneRouting } from '../providers.mjs';
 
 const testDir = path.dirname(fileURLToPath(import.meta.url));
 const serverPath = path.resolve(testDir, '../server.mjs');
@@ -281,10 +282,60 @@ test('maps & HTTP API v0.9.6: token move, fog brush, memory-graph, random gen, d
     const geminiModelsRes = await (await fetch(`${baseUrl}/api/models?provider=gemini`, { headers: adminH })).json();
     assert.equal(geminiModelsRes.ok, false);
     assert.match(geminiModelsRes.error, /Gemini API-ключ/);
+
+    // 7. Test /api/settings accepts autoModelMode modes and rejects unknown mode
+    const modeOk = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST', headers: adminH,
+      body: JSON.stringify({ autoModelMode: 'hybrid_sol_terra' })
+    });
+    assert.equal(modeOk.status, 200);
+    assert.equal((await modeOk.json()).config.autoModelMode, 'hybrid_sol_terra');
+    const modeBad = await fetch(`${baseUrl}/api/settings`, {
+      method: 'POST', headers: adminH,
+      body: JSON.stringify({ autoModelMode: 'bogus_mode' })
+    });
+    assert.equal(modeBad.status, 400);
   } finally {
     try { proc.kill('SIGTERM'); } catch {}
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('providers: hybrid Sol 6.2 + Terra 6.1 routing picks deep story vs fast combat/exploration cleanly', () => {
+  const hybridCfg = { provider: 'openai', model: 'gpt-6.2-sol', reasoningEffort: 'low', sessionZeroBoost: 'on', autoModelMode: 'hybrid_sol_terra' };
+
+  // Session Zero -> Sol 6.2 + high reasoning
+  const sZero = resolveSceneRouting(hybridCfg, { sessionZero: { complete: false }, journal: [] });
+  assert.equal(sZero.model, 'gpt-6.2-sol');
+  assert.equal(sZero.reasoningEffort, 'high');
+
+  // Social dialogue -> Sol 6.2 + medium reasoning
+  const dialogue = resolveSceneRouting(hybridCfg, { journal: [{ role: 'user', text: 'Лира: Подхожу к стражнику и спрашиваю: «Кто приказал закрыть ворота?»' }] });
+  assert.equal(dialogue.model, 'gpt-6.2-sol');
+  assert.equal(dialogue.reasoningEffort, 'medium');
+
+  // Whisper -> Sol 6.2
+  const whisper = resolveSceneRouting(hybridCfg, { journal: [{ role: 'user', text: 'Лира: Осматриваю карманы трактирщика' }] }, { isWhisper: true });
+  assert.equal(whisper.model, 'gpt-6.2-sol');
+
+  // Combat active -> Terra 6.1 + low reasoning
+  const combat = resolveSceneRouting(hybridCfg, { initiative: { active: true }, journal: [{ role: 'user', text: 'Лира: Атакую гоблина длинным мечом!' }] });
+  assert.equal(combat.model, 'gpt-6.1-terra');
+  assert.equal(combat.reasoningEffort, 'low');
+
+  // Routine inspection -> Terra 6.1 + low reasoning
+  const explore = resolveSceneRouting(hybridCfg, { journal: [{ role: 'user', text: 'Лира: Осматриваю сундук у стены на наличие замков' }] });
+  assert.equal(explore.model, 'gpt-6.1-terra');
+  assert.equal(explore.reasoningEffort, 'low');
+
+  // Gemini hybrid symmetry check -> Carbon <-> Hydrogen
+  const gemCombat = resolveSceneRouting({ ...hybridCfg, provider: 'gemini', model: 'gemini-4-carbon' }, { initiative: { active: true }, journal: [{ role: 'user', text: 'Лира: Бью мечом!' }] });
+  assert.equal(gemCombat.model, 'gemini-4-hydrogen');
+
+  // Effort-only mode keeps single model for unified cache
+  const effortCombat = resolveSceneRouting({ ...hybridCfg, autoModelMode: 'effort' }, { initiative: { active: true }, journal: [{ role: 'user', text: 'Лира: Атакую' }] });
+  assert.equal(effortCombat.model, 'gpt-6.2-sol');
+  assert.equal(effortCombat.reasoningEffort, 'low');
 });
 
 test('maps: moveMapToken validates bounds cleanly', () => {

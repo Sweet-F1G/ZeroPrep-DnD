@@ -39,7 +39,7 @@ const dataDir=process.env.SKAZITEL_DATA||path.join(root,'data');await fs.mkdir(d
 console.log('SKAZITEL_BOOT=data-ready');
 const usageStore=await createUsageStore(dataDir);console.log('SKAZITEL_BOOT=usage-ready');let usageError='';
 let lastTextRoute=null;
-const observe=async event=>{if(event.kind==='narration'&&event.status>=200&&event.status<300)lastTextRoute={provider:event.provider,model:event.model,at:new Date().toISOString()};try{await usageStore.record(event);usageError='';}catch{usageError='Не удалось сохранить статистику расхода токенов.';}};
+const observe=async event=>{if(event.kind==='narration'&&event.status>=200&&event.status<300)lastTextRoute={provider:event.provider,model:event.model,...(event.routeReason?{routeReason:event.routeReason}:{}),at:new Date().toISOString()};try{await usageStore.record(event);usageError='';}catch{usageError='Не удалось сохранить статистику расхода токенов.';}};
 const token=process.env.SKAZITEL_TOKEN||randomBytes(32).toString('hex');
 const playerToken=process.env.SKAZITEL_PLAYER_TOKEN||randomBytes(16).toString('hex');
 function isLoopback(req){const addr=req.socket.remoteAddress||'';return addr==='::1'||/^127\./.test(addr)||/^::ffff:127\./i.test(addr);}
@@ -706,7 +706,7 @@ const serverHandler=async(req,res)=>{
     costRequests++;
     let reply;
     try{
-     reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,{...b,text},roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback);
+     reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,{...b,text},roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback,{roll,isWhisper});
      if(isWhisper&&reply?.narration){
       reply.narration=`🤫 [Шёпотом для ${hero.name}]: `+reply.narration;
      }
@@ -861,6 +861,7 @@ const serverHandler=async(req,res)=>{
    if(next.summaryModel&&!['gpt-6-luna','gpt-6.2-sol','gpt-5.6-sol','gpt-4.1-mini','gpt-5.4-mini','gemini-4-hydrogen','gemini-4-carbon','gemini-3.8-flash','gemini-2.5-flash'].includes(next.summaryModel))throw Error('Неизвестная модель сводок');
    if(!['low','medium','high','xhigh','max'].includes(next.reasoningEffort))throw Error('Неизвестный уровень рассуждений');
    if(next.sessionZeroBoost&&!['on','off'].includes(next.sessionZeroBoost))throw Error('Неизвестный режим умного буста');
+   if(next.autoModelMode&&!['off','effort','hybrid_sol_terra'].includes(next.autoModelMode))throw Error('Неизвестный режим автопереключения модели');
    if(next.vision&&!['on','off'].includes(next.vision))throw Error('Неизвестный режим зрения');
    if(!['free','paid'].includes(next.groqBilling))throw Error('Неизвестный тариф Groq');
    if(!['demo','openai','gemini','compatible'].includes(next.provider))throw Error('Неизвестный провайдер');
@@ -1185,7 +1186,7 @@ updateReactionClock(c,b);}
     const prepareFirst=text=>{const first=narrationParts(text)[0];if(first)audioStreams.prepare(first,audioScope(first));};
     const voiceDelivery=Boolean(b.voiceDelivery)&&!isWhisper;
     const speechCallback=voiceDelivery&&(config.ttsProvider==='openai'||config.ttsProvider==='edge'||config.ttsProvider==='elevenlabs')?prepareFirst:undefined;
-    const reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,b,roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback);
+    const reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,b,roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback,{roll,isWhisper});
     if(isWhisper&&reply?.narration&&!/^🤫 \[Шёпотом /.test(reply.narration)){
      reply.narration=`🤫 [Шёпотом для ${whisperHero?.name||'героя'}]: `+reply.narration;
     }

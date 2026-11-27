@@ -10,7 +10,7 @@ import {cachedCampaignContext,openAIInput,CACHE_CONTEXT_SYSTEM} from './openai-c
 import {edgeSpeech,edgeSpeechChunks} from './edge-voice.mjs';
 import {cleanNarrationForTTS, resolveOpenAiVoice, resolveEdgeVoice} from './delivery.mjs';
 import {gameMap, inferBiome} from './maps.mjs';
-export const defaults={provider:'demo',model:'gpt-6-luna',baseUrl:'https://api.openai.com/v1',sttProvider:'openai',sttModel:'gpt-4o-mini-transcribe',ttsProvider:'openai',ttsModel:'tts-1',voice:'onyx',edgeVoice:'ru-RU-DmitryNeural',sileroSpeaker:'eugene',elevenVoice:'JBFqnCBsd6RMkjVDRZzb',elevenModel:'eleven_flash_v2_5',voiceSendMode:'review',listeningMode:'ptt',bargeInMode:'any',autoSummary:'on',reserveProvider:'off',activeCampaignId:'',groqBilling:'free',reasoningEffort:'medium',sessionZeroBoost:'on',voicePipeline:'cascade',liveModel:'gpt-live-1',imageProvider:'openai',imageModel:'gpt-image-2',imageQuality:'low',summaryModel:'gpt-6-luna',serviceTier:'default',language:'en',ttsSpeed:1.07,vision:'on'};
+export const defaults={provider:'demo',model:'gpt-6-luna',baseUrl:'https://api.openai.com/v1',sttProvider:'openai',sttModel:'gpt-4o-mini-transcribe',ttsProvider:'openai',ttsModel:'tts-1',voice:'onyx',edgeVoice:'ru-RU-DmitryNeural',sileroSpeaker:'eugene',elevenVoice:'JBFqnCBsd6RMkjVDRZzb',elevenModel:'eleven_flash_v2_5',voiceSendMode:'review',listeningMode:'ptt',bargeInMode:'any',autoSummary:'on',reserveProvider:'off',activeCampaignId:'',groqBilling:'free',reasoningEffort:'medium',sessionZeroBoost:'on',autoModelMode:'off',voicePipeline:'cascade',liveModel:'gpt-live-1',imageProvider:'openai',imageModel:'gpt-image-2',imageQuality:'low',summaryModel:'gpt-6-luna',serviceTier:'default',language:'en',ttsSpeed:1.07,vision:'on'};
 export function providerError(status,body,contentType='',secrets=[]) {
  let message='',code='';
  try {const d=JSON.parse(body),e=d.error??d;message=typeof e==='string'?e:typeof e.message==='string'?e.message:'';code=typeof e.code==='string'?e.code:typeof e.type==='string'?e.type:'';}catch{if(!/<(?:!doctype|html|body|script)\b/i.test(body)&&!contentType.includes('text/html'))message=body;}
@@ -78,7 +78,7 @@ function telemetry(config,kind,model,observe,extra={}){
 async function readJSON(r,log){let d;try{d=await r.json();}catch{await log(r,{});throw Error('Провайдер вернул некорректный JSON');}await log(r,d);return d;}
 async function primaryJSON(config,keys,system,input,observe,kind='narration',onNarration,onFirstSentence){
  const serialized=JSON.stringify(input);if(serialized.length>(config.provider==='openai'?2000000:180000))throw Error('Контекст слишком большой. Создайте сводку старых событий или уменьшите материалы кампании.');
- const log=telemetry(config,kind,config.model,observe);let text;
+ const log=telemetry(config,kind,config.model,observe,config._routeReason?{routeReason:config._routeReason}:{});let text;
  if(config.provider==='openai'){
   const explicit=/^gpt-6(?:[.-]|$)/.test(config.model);
   const supportsReasoning=explicit||/^(?:gpt-5|o[134])(?:[.-]|$)/.test(config.model);
@@ -128,12 +128,81 @@ export async function completeJSON(config,keys,system,input,observe,kind='narrat
   }catch(reserveError){throw Error('Groq недоступен; бесплатный резерв тоже не ответил. '+reserveError.message);}
  }
 }
-export async function generate(config,keys,c,observe,onNarration,onFirstSentence){
- const isEn = (c?.language === 'en') || (config?.language === 'en');
+export function resolveSceneRouting(config, c, { roll = null, isWhisper = false } = {}) {
+ const mode = config?.autoModelMode || 'off';
+ const baseModel = config?.model || 'gpt-6-luna';
+ const baseEffort = config?.reasoningEffort || 'medium';
  const isSessionZero = Boolean(c?.sessionZero && !c.sessionZero.complete);
- const boostActive = isSessionZero && config.sessionZeroBoost !== 'off';
- const boostedEffort = boostActive ? (['xhigh','max'].includes(config.reasoningEffort) ? config.reasoningEffort : 'high') : (config.reasoningEffort || 'medium');
- const activeConfig = boostActive ? {...config, reasoningEffort: boostedEffort} : config;
+ const boostActive = isSessionZero && config?.sessionZeroBoost !== 'off';
+ const zeroEffort = boostActive
+  ? (['xhigh', 'max'].includes(baseEffort) ? baseEffort : 'high')
+  : baseEffort;
+
+ if (mode === 'off') {
+  return {
+   model: baseModel,
+   reasoningEffort: isSessionZero ? zeroEffort : baseEffort,
+   phase: isSessionZero ? 'session_zero' : 'fixed',
+   routeReason: boostActive ? 'Нулевая сессия (high)' : ''
+  };
+ }
+
+ const entries = Array.isArray(c?.journal) ? c.journal : [];
+ const lastUser = [...entries].reverse().find(e => e.role === 'user');
+ const rawText = String(lastUser?.text || '');
+ const cleanSpeech = rawText.replace(/^(?:🤫\s*\[ШЁПОТ\]\s*)?[^:]{1,60}:\s*/u, '').trim();
+ const whisper = Boolean(isWhisper || lastUser?.isWhisper || c?.pending?.isWhisper);
+ const inCombat = Boolean(c?.initiative?.active);
+ const inReaction = Boolean(c?.reaction);
+ const dialogueCue = /(?:[«"„][^»"“]{2,}|говорю|спрашива|отвеча|шепч|убежда|обманыва|запугива|договарива|обещаю|клянусь|сделк|переговор|сюжет|тайна|заговор|почему|расскажи|спросить|сказать|говорит)/iu.test(cleanSpeech);
+ const routineExplorationCue = /^(?:осматрива|осмотр|проверяю\s+(?:двер|замк|сундук|пол|стен|ловуш|карман)|иду|идём|идем|захожу|открываю|прислушива|отдых|привал|разбиваем\s+лагерь|обыскива|обыск|смотрю\s+вокруг|достаю|зажигаю|перехожу|направляюсь|двигаюсь|смотрю\s+карту)/iu.test(cleanSpeech);
+ const pureRollResolution = Boolean(roll) || (entries.at(-1)?.role === 'system' && String(entries.at(-1)?.text || '').startsWith('VERIFIED_ROLL '));
+
+ let phase = 'story';
+ let routeReason = 'Сюжет / Диалог';
+ if (isSessionZero) {
+  phase = 'session_zero';
+  routeReason = 'Нулевая сессия';
+ } else if (whisper || inReaction) {
+  phase = 'story';
+  routeReason = whisper ? 'Тайный шёпот' : 'Реакция сцены';
+ } else if (inCombat && !dialogueCue) {
+  phase = 'combat';
+  routeReason = 'Бой · быстро';
+ } else if (!dialogueCue && (pureRollResolution || (routineExplorationCue && cleanSpeech.length < 180))) {
+  phase = 'exploration_fast';
+  routeReason = pureRollResolution ? 'Итог броска · быстро' : 'Изучение · быстро';
+ }
+
+ if (mode === 'effort') {
+  const effort = phase === 'session_zero'
+   ? zeroEffort
+   : phase === 'story'
+    ? (baseEffort === 'low' ? 'medium' : baseEffort)
+    : 'low';
+  return { model: baseModel, reasoningEffort: effort, phase, routeReason: `${routeReason} (${effort})` };
+ }
+
+ if (mode === 'hybrid_sol_terra') {
+  const isStoryOrZero = phase === 'session_zero' || phase === 'story';
+  let targetModel = baseModel;
+  if (config.provider === 'openai') targetModel = isStoryOrZero ? 'gpt-6.2-sol' : 'gpt-6.1-terra';
+  else if (config.provider === 'gemini') targetModel = isStoryOrZero ? 'gemini-4-carbon' : 'gemini-4-hydrogen';
+  const effort = phase === 'session_zero'
+   ? zeroEffort
+   : isStoryOrZero
+    ? (baseEffort === 'high' ? 'high' : 'medium')
+    : 'low';
+  return { model: targetModel, reasoningEffort: effort, phase, routeReason };
+ }
+
+ return { model: baseModel, reasoningEffort: baseEffort, phase: 'fixed', routeReason: '' };
+}
+
+export async function generate(config,keys,c,observe,onNarration,onFirstSentence,routingMeta={}){
+ const isEn = (c?.language === 'en') || (config?.language === 'en');
+ const route = resolveSceneRouting(config, c, routingMeta);
+ const activeConfig = { ...config, model: route.model, reasoningEffort: route.reasoningEffort, ...(route.routeReason ? { _routeReason: route.routeReason } : {}) };
  const system=buildSystem(c,activeConfig)+'\n\n'+(isEn?fullControlSystemEn:fullControlSystem)+(activeConfig.provider==='openai'?'\n\n'+CACHE_CONTEXT_SYSTEM:''),context=activeConfig.provider==='openai'?cachedCampaignContext(c):campaignContext(c);
  let reply=await completeJSON(activeConfig,keys,system,context,observe,'narration',onNarration,onFirstSentence);
  if(typeof reply.recall_query==='string'&&reply.recall_query.trim()){
