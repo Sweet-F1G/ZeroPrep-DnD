@@ -1027,3 +1027,16 @@ dialog::backdrop {
 .combat-hero-rolls input { margin: 4px 0 0; }
 #combatStartDialog .dialog-actions { gap: 10px; }
 .combat-start-error { color: var(--accent-red); margin-top: 10px; }
+
+/* Compact, source-linked campaign return point */
+.campaign-resume { margin: 10px 0; border: 1px solid var(--hairline-strong); border-radius: 12px; background: var(--surface-2); }
+.campaign-resume > summary { padding: 12px 16px; font-weight: 700; cursor: pointer; }
+#campaignResumeContent { padding: 0 16px 12px; }
+.resume-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.resume-grid section { min-width: 0; }
+.resume-grid h3 { font-size: .85rem; margin: 0 0 8px; }
+.resume-grid p { font-size: .83rem; line-height: 1.45; overflow-wrap: anywhere; margin: 6px 0; }
+.resume-source { display: inline; width: auto; padding: 1px 3px; border: 0; background: transparent; color: var(--accent-gold); text-decoration: underline; font-size: .8rem; }
+.resume-footnote { font-size: .75rem; color: var(--text-secondary); margin-bottom: 0; }
+#attackResult { padding: 10px; border-radius: 8px; background: var(--surface-2); line-height: 1.5; }
+@media (max-width: 800px) { .resume-grid { grid-template-columns: 1fr; gap: 10px; } }

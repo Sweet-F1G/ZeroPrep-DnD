@@ -327,12 +327,12 @@ input[type="checkbox"] {
   place-items: center;
   width: 36px;
   height: 36px;
-  background: linear-gradient(135deg, var(--accent-blue), #5856D6);
+  background: linear-gradient(135deg, var(--accent-blue), #8b5a2b);
   color: #FFFFFF;
   border-radius: 10px;
   font-size: 18px;
-  box-shadow: 0 4px 12px rgba(0, 122, 255, 0.35);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: 0 4px 12px rgba(212, 163, 89, 0.28);
+  border: 1px solid rgba(255, 232, 185, 0.22);
 }
 
 .brand small {
@@ -756,7 +756,7 @@ main > header {
 .welcome h1 em {
   font-style: normal;
   color: var(--accent-blue);
-  background: linear-gradient(135deg, var(--accent-blue), #BF5AF2);
+  background: linear-gradient(135deg, #f3d299, #c0843d);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -1278,11 +1278,11 @@ main > header {
 }
 
 .split-resizer:hover, .split-resizer.dragging {
-  background: rgba(0, 122, 255, 0.15);
+  background: rgba(212, 163, 89, 0.16);
 }
 
 .split-resizer:hover::after, .split-resizer.dragging::after {
-  background: var(--apple-blue);
+  background: var(--accent-blue);
   height: 60px;
 }
 

@@ -9,6 +9,7 @@ import {wavSeconds} from './cost.mjs';
 import {cachedCampaignContext,openAIInput,CACHE_CONTEXT_SYSTEM} from './openai-context.mjs';
 import {edgeSpeech,edgeSpeechChunks} from './edge-voice.mjs';
 import {cleanNarrationForTTS, resolveOpenAiVoice, resolveEdgeVoice} from './delivery.mjs';
+import {gameMap, inferBiome} from './maps.mjs';
 export const defaults={provider:'demo',model:'gpt-6-luna',baseUrl:'https://api.openai.com/v1',sttProvider:'openai',sttModel:'gpt-4o-mini-transcribe',ttsProvider:'openai',ttsModel:'tts-1',voice:'onyx',edgeVoice:'ru-RU-DmitryNeural',sileroSpeaker:'eugene',elevenVoice:'JBFqnCBsd6RMkjVDRZzb',elevenModel:'eleven_flash_v2_5',voiceSendMode:'review',listeningMode:'ptt',bargeInMode:'any',autoSummary:'on',reserveProvider:'off',activeCampaignId:'',groqBilling:'free',reasoningEffort:'medium',sessionZeroBoost:'on',voicePipeline:'cascade',liveModel:'gpt-live-1',imageProvider:'openai',imageModel:'gpt-image-2',imageQuality:'low',summaryModel:'gpt-6-luna',serviceTier:'default',language:'en',ttsSpeed:1.07,vision:'on'};
 export function providerError(status,body,contentType='',secrets=[]) {
  let message='',code='';
@@ -80,9 +81,11 @@ async function primaryJSON(config,keys,system,input,observe,kind='narration',onN
  const log=telemetry(config,kind,config.model,observe);let text;
  if(config.provider==='openai'){
   const explicit=/^gpt-6(?:[.-]|$)/.test(config.model);
+  const supportsReasoning=explicit||/^(?:gpt-5|o[134])(?:[.-]|$)/.test(config.model);
   const request={model:config.model,store:false,...(config.serviceTier==='fast'?{service_tier:'fast'}:{}),...(onNarration?{stream:true}:{}),input:openAIInput(system,input,{explicit}),text:{format:{type:'json_object'}},
-   max_output_tokens:kind==='summary'?1200:(explicit&&config.reasoningEffort==='high'?3500:1500),
-   ...(explicit?{reasoning:{effort:config.reasoningEffort||'medium'},prompt_cache_options:{mode:'explicit',ttl:'30m'}}:{})};
+   max_output_tokens:kind==='summary'?1200:(supportsReasoning&&config.reasoningEffort==='high'?3500:supportsReasoning&&['xhigh','max'].includes(config.reasoningEffort)?4500:1500),
+   ...(supportsReasoning?{reasoning:{effort:config.reasoningEffort||'medium'}}:{}),
+   ...(explicit?{prompt_cache_options:{mode:'explicit',ttl:'30m'}}:{})};
   const r=await pooledRemote(config,keys,'openai','https://api.openai.com/v1/responses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)},log);
   const data=onNarration?await readResponseStream(r,log,onNarration,onFirstSentence):await readJSON(r,log);
   if(data.status==='incomplete')throw Error('Ответ OpenAI не завершён. Изменения партии не применены. Повторите ход или проверьте ограничения ответа.');
@@ -90,7 +93,11 @@ async function primaryJSON(config,keys,system,input,observe,kind='narration',onN
   if(parts.some(part=>part.type==='refusal'))throw Error('OpenAI отказался отвечать на этот запрос. Изменения партии не применены.');
   text=parts.filter(part=>part.type==='output_text').map(part=>part.text).join('');
  }else if(config.provider==='gemini'){
-  const r=await pooledRemote(config,keys,'gemini',`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json',},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:serialized}]}],generationConfig:{responseMimeType:'application/json'}})},log);
+  const cleanGem=String(config.model||'').replace(/^models\//,'');
+  const supportsThinking=/^gemini-(?:2\.5|3|4)/i.test(cleanGem)&&!/flash-lite/i.test(cleanGem);
+  const thinkingBudget=({low:1024,medium:4096,high:8192,xhigh:12288,max:16384})[config.reasoningEffort||'medium']??4096;
+  const generationConfig={responseMimeType:'application/json',...(supportsThinking?{thinkingConfig:{thinkingBudget}}:{})};
+  const r=await pooledRemote(config,keys,'gemini',`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json',},body:JSON.stringify({systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:serialized}]}],generationConfig})},log);
   text=geminiText(await readJSON(r,log));
  }else{
   const endpoint=new URL(config.baseUrl);if(endpoint.protocol!=='https:'&&!(endpoint.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname)))throw Error('Для внешнего API нужен HTTPS. HTTP разрешён только для локальной модели.');
@@ -142,100 +149,120 @@ export const summarize=(config,keys,plan,observe)=>{
 };
 
 
-export const MAP_GENERATOR_SYSTEM = `Ты тактический картограф настольной D&D 5e / 2024.
-Твоя задача — составить подробную и реалистичную тактическую карту местности (сетку 2D) по описанию кампании, материалов и текущей сцены.
-Ты должен мыслить как мастер боевых столкновений: предусмотреть интересные укрытия, высоту, ориентиры, дистанции и расставить участников.
+export const MAP_GENERATOR_SYSTEM = `Ты элитный тактический картограф настольной D&D 5e / 2024.
+Твоя задача — составить живое, детализированное тактическое игровое поле (сетку 2D с ландшафтом, стенами, укрытиями, источниками света и фигурками) по описанию кампании и текущей сцены.
 
 Ответ СТРОГО JSON без markdown со следующей структурой:
 {
   "id": "map-scene-1",
-  "name": "Название карты (напр., 'Тракт у старой башни', 'Трапезная таверны «Клыкастый вепрь»')",
+  "name": "Название карты (напр., 'Трапезная таверны «Клыкастый вепрь»', 'Руины у Северной башни')",
+  "kind": "tactical",
+  "biome": "dungeon|forest|tavern|city|mountains|coast|ruins|overworld|cavern|shelter",
   "width": 14,
-  "height": 14,
+  "height": 12,
   "feetPerCell": 5,
-  "description": "Тактическое описание местности: видимость, укрытия, двери, препятствия, высоты, свет",
+  "description": "Тактическое описание местности: укрытия (+2/+5 КД), перепады высот, освещение, проходы и опасные зоны",
+  "terrain": [
+    {"x": 2, "y": 2, "type": "wall"},
+    {"x": 3, "y": 2, "type": "door", "label": "Дубовая дверь"},
+    {"x": 7, "y": 6, "type": "fire", "label": "Жаровня"},
+    {"x": 5, "y": 5, "type": "stone", "label": "Колонна (укрытие +2)"}
+  ],
   "tokens": [
-    {"id": "hero-1", "label": "Теон", "characterId": "точный-id-из-списка", "kind": "hero", "x": 6, "y": 12},
-    {"id": "enemy-1", "label": "Разбойник", "characterId": null, "kind": "enemy", "x": 6, "y": 3},
-    {"id": "obj-1", "label": "Обломки стены (укрытие)", "characterId": null, "kind": "object", "x": 5, "y": 8}
+    {"id": "hero-1", "label": "Теон", "characterId": "точный-id-из-списка", "kind": "hero", "x": 6, "y": 10},
+    {"id": "enemy-1", "label": "Главарь разбойников", "characterId": null, "kind": "enemy", "ac": 14, "hp": 22, "size": 1, "x": 6, "y": 3},
+    {"id": "obj-1", "label": "Перевёрнутая телега (укрытие)", "characterId": null, "kind": "object", "x": 4, "y": 7}
   ]
 }
 
-ПРАВИЛА ПОСТРОЕНИЯ КАРТЫ:
-1. Размеры width и height: от 10 до 22 клеток (стандартно 12–16). 1 клетка = 5 футов.
-2. Координаты x от 0 до width-1, y от 0 до height-1. Не помещай маркеры в одну клетку.
-3. ОБЯЗАТЕЛЬНО размести ВСЕХ героев из переданного списка characters с их точным characterId и kind="hero" в логичной стартовой позиции (группой у входа, дороги или лагеря).
-4. Размести от 3 до 8 тактических объектов (укрытия, деревья, валуны, костёр, ящики, колонны, провалы, алтарь, повозка) с kind="object".
-5. Если в сцене есть или подразумеваются враги, монстры или стража — размести 1–6 противников с kind="enemy" на дистанции 25–45 футов (5–9 клеток) от героев.
-6. Если врагов нет (мирная сцена, привал, таверна) — размести мирных NPC или ключевые зоны интереса с kind="object".
-7. Название и описание должны быть яркими и полезными для позиционирования и бросков.`;
+ПРАВИЛА ПОСТРОЕНИЯ ИГРОВОГО ПОЛЯ:
+1. Размеры width и height: от 12 до 20 клеток (стандартно 14×12 или 16×14). 1 клетка = 5 футов.
+2. Заполни terrain (от 15 до 60 клеток ландшафта!): используй типы wall (стены/препятствия), stone (камни/колонны), wood (мебель/мостки), water/deep-water (вода/ручей), forest (деревья/кусты), road (мощёный тракт/пол), fire (костры/факелы), pit (яма/провал), door (двери), bridge (мост), ruins (руины). Это превращает поле в настоящее игровое полотно!
+3. Координаты x от 0 до width-1, y от 0 до height-1. Не ставь разных персонажей в одну клетку.
+4. ОБЯЗАТЕЛЬНО размести ВСЕХ героев из списка characters с точным characterId и kind="hero" в удобной стартовой позиции.
+5. Если в сцене есть враги — размести 1–6 противников (kind="enemy") с реальными D&D значениями ac, hp и size (1 = обычный, 2 = большой орг/медведь, 3 = огромный дракон) на дистанции 25–45 футов.
+6. Размести 3–6 интерактивных объектов (сундук, алтарь, ловушка, бочка с маслом, дверь) с kind="object".`;
 
-export const WORLD_MAP_GENERATOR_SYSTEM = `Ты картограф мира и глобального региона настольной D&D 5e / 2024.
-Твоя задача — составить обзорную карту региона / окружающих земель (сетку 2D от 14 до 22 клеток, масштаб 1 клетка = 3–5 миль / 1 лига, feetPerCell: 15000) по описанию кампании, сеттинга и сюжета.
-Ты должен мыслить как мастер открытого мира: наметить ключевые тракты, поселения, опасные логова, древние руины, природные преграды и указать текущее местоположение отряда.
+export const WORLD_MAP_GENERATOR_SYSTEM = `Ты картограф мира и королевств настольной D&D 5e / 2024.
+Твоя задача — составить выразительную обзорную карту региона (сетку 18×16, масштаб 1 клетка = 3 мили / 1 лига, feetPerCell: 15000) с дорогами-трактами, горными хребтами, лесами, реками, поселениями, логовами и текущей позицией отряда.
 
 Ответ СТРОГО JSON без markdown:
 {
   "id": "map-world",
   "name": "Карта региона: Название земель",
+  "kind": "world",
+  "biome": "overworld",
   "width": 18,
-  "height": 16,
+  "height": 14,
   "feetPerCell": 15000,
-  "description": "Обзорная карта региона: ключевые тракты, поселения, дикие земли, подземелья и текущая стоянка отряда.",
+  "description": "Обзорная карта региона: торговые тракты, поселения, дикие леса, древние руины и стоянка отряда.",
+  "terrain": [
+    {"x": 2, "y": 2, "type": "mountain", "label": "Пики Седого Хребта"},
+    {"x": 12, "y": 5, "type": "forest", "label": "Шепчущий бор"},
+    {"x": 6, "y": 4, "type": "water", "label": "Река Светлая"}
+  ],
+  "routes": [
+    {"from": [4, 4], "to": [8, 7], "style": "road", "label": "Королевский тракт"},
+    {"from": [8, 7], "to": [13, 5], "style": "trail", "label": "Лесная просека"}
+  ],
   "tokens": [
-    {"id": "party-pos", "label": "Стоянка отряда (Теон и Альвари)", "characterId": null, "kind": "hero", "x": 8, "y": 8},
-    {"id": "loc-city", "label": "Город / Столица региона", "characterId": null, "kind": "object", "x": 4, "y": 4},
+    {"id": "party-pos", "label": "Отряд", "characterId": null, "kind": "hero", "x": 8, "y": 7},
+    {"id": "loc-city", "label": "Столица / Оплот", "characterId": null, "kind": "object", "x": 4, "y": 4},
     {"id": "loc-inn", "label": "Трактир на распутье", "characterId": null, "kind": "object", "x": 8, "y": 7},
-    {"id": "loc-tower", "label": "Старая башня (ориентир)", "characterId": null, "kind": "object", "x": 9, "y": 8},
-    {"id": "loc-forest", "label": "Древний шепчущий лес", "characterId": null, "kind": "object", "x": 13, "y": 5},
-    {"id": "loc-dungeon", "label": "Забытые катакомбы (руины)", "characterId": null, "kind": "enemy", "x": 14, "y": 12},
-    {"id": "loc-pass", "label": "Горный перевал ветров", "characterId": null, "kind": "object", "x": 2, "y": 12}
+    {"id": "loc-dungeon", "label": "Забытый склеп (угроза)", "characterId": null, "kind": "enemy", "x": 14, "y": 11}
   ]
 }
 
-ПРАВИЛА ПОСТРОЕНИЯ КАРТЫ РЕГИОНА:
-1. Размеры width 16–20, height 14–18. feetPerCell: 15000 (1 лига / 3 мили).
-2. Обязательно размести маркер отряда с kind="hero" в клетке текущего пребывания партии.
-3. Размести 4–8 ключевых локаций: города, деревни, тракты, переправы, мосты, леса, горы (kind="object").
-4. Размести 2–4 опасные точки / слухи о логовах чудовищ или разбойников (kind="enemy").
-5. Название и описание должны быть яркими и полезными для путешествий и ориентирования.`;
+ПРАВИЛА ПОСТРОЕНИЯ КАРТЫ МИРА:
+1. Размеры width 16–20, height 12–16, kind: "world", feetPerCell: 15000.
+2. Заполни terrain (от 25 до 90 клеток!): горные гряды (mountain), лесные массивы (forest), реки/озёра (water, deep-water), дороги (road), города/деревни (settlement), руины (ruins), болота (swamp).
+3. Укажи routes — 3–6 соединительных линий (стиль road, trail, river, sea) между ключевыми точками и поселениями.
+4. Размести маркер отряда (kind="hero") в текущей локации, 4–7 ориентиров/поселений (kind="object") и 2–4 опасные точки/логова (kind="enemy").`;
 
 export function proceduralMap(c, focus = '', mode = 'tactical') {
  const isWorld = mode === 'world';
- const width = isWorld ? 18 : 14, height = isWorld ? 16 : 14;
+ const width = isWorld ? 18 : 14, height = isWorld ? 14 : 12;
  const feetPerCell = isWorld ? 15000 : 5;
- const name = focus || (isWorld 
-  ? `Карта региона: ${c.setting || c.name}` 
-  : (c.dm?.location ? `Схема: ${c.dm.location}` : `Схема: ${c.name}`));
+ const name = focus || (isWorld
+  ? `Карта региона: ${c.setting || c.name}`
+  : (c.dm?.location ? `Поле боя: ${c.dm.location}` : `Сцена: ${c.name}`));
  const description = isWorld
-  ? `Обзорная карта окрестных земель и трактов. 1 клетка = 1 лига (3 мили). Отмечены поселения, опасные зоны и текущее положение партии.`
-  : (focus 
-    ? `Тактическая схема для «${focus}». 1 клетка = 5 футов. Обозначены позиции героев, ориентиры и укрытия.`
-    : `Местность: ${c.setting || 'Окружающая местность'}. 1 клетка = 5 футов. Отмечены позиции партии, укрытия и ключевые точки.`);
- 
- const tokens = [];
+  ? `Картографическая схема земель и трактов. 1 клетка = ~3 мили (1 лига). Проложены дороги, природные преграды, поселения и положение отряда.`
+  : (focus
+    ? `Тактическое игровое поле «${focus}». 1 клетка = 5 футов. Отмечены укрытия, препятствия и позиции отряда.`
+    : `Поле боя: ${c.setting || 'окружающая местность'}. 1 клетка = 5 футов. Отмечены укрытия, освещение и расстановка.`);
+
+ const tokens = [], terrain = [], routes = [];
  const heroes = c.characters || [];
+ const biome = inferBiome(name, `${c.setting || ''} ${focus}`, isWorld ? 'world' : 'tactical');
 
  if (isWorld) {
-  tokens.push({
-   id: 'world-party',
-   label: `Отряд (${heroes.map(h => h.name).join(', ') || 'Герои'})`,
-   characterId: null,
-   kind: 'hero',
-   x: 8,
-   y: 8
-  });
+  // Natural mountain ridge (top-left), winding river, ancient forest (east)
+  for (const [x, y] of [[1,1],[2,1],[3,1],[4,1],[1,2],[2,2],[3,2],[1,3]]) terrain.push({ x, y, type: 'mountain', label: 'Седой хребет' });
+  for (const [x, y] of [[11,3],[12,3],[13,3],[14,3],[11,4],[12,4],[13,4],[14,4],[12,5],[13,5],[14,5],[15,5],[13,6],[14,6]]) terrain.push({ x, y, type: 'forest', label: 'Вековая пуща' });
+  for (const [x, y] of [[0,9],[1,8],[2,8],[3,7],[4,7],[5,7],[6,8],[7,8],[8,9],[9,10],[10,11],[11,12],[12,13]]) terrain.push({ x, y, type: 'water', label: 'Река Быстрая' });
+  for (const [x, y] of [[3,4],[4,4],[5,5],[6,5],[7,6],[8,7],[9,7],[10,7]]) terrain.push({ x, y, type: 'road', label: 'Северный тракт' });
+  terrain.push({ x: 3, y: 4, type: 'settlement', label: 'Оплотный град' });
+  terrain.push({ x: 14, y: 10, type: 'ruins', label: 'Руины цитадели' });
+  terrain.push({ x: 15, y: 11, type: 'swamp', label: 'Топи' });
+
+  routes.push(
+   { from: [3, 4], to: [8, 7], style: 'road', label: 'Королевский тракт' },
+   { from: [8, 7], to: [13, 5], style: 'trail', label: 'Лесная тропа' },
+   { from: [8, 7], to: [14, 10], style: 'trail', label: 'Старая гать' }
+  );
+
   tokens.push(
-   { id: 'loc-capital', label: 'Город / Торговый оплот', characterId: null, kind: 'object', x: 4, y: 4 },
-   { id: 'loc-inn', label: 'Придорожный трактир', characterId: null, kind: 'object', x: 8, y: 7 },
-   { id: 'loc-landmark', label: c.dm?.location || 'Старая башня у тракта', characterId: null, kind: 'object', x: 9, y: 8 },
-   { id: 'loc-forest', label: 'Древняя пуща / чаща', characterId: null, kind: 'object', x: 13, y: 5 },
-   { id: 'loc-pass', label: 'Горный кряж / перевал', characterId: null, kind: 'object', x: 3, y: 12 },
-   { id: 'loc-danger', label: 'Забытые катакомбы (опасность)', characterId: null, kind: 'enemy', x: 14, y: 12 }
+   { id: 'world-party', label: `Отряд (${heroes.map(h => h.name).join(', ') || 'Герои'})`, characterId: null, kind: 'hero', x: 8, y: 7 },
+   { id: 'loc-capital', label: 'Стольный город / Оплот', characterId: null, kind: 'object', x: 3, y: 4 },
+   { id: 'loc-inn', label: 'Трактир «Сломанный щит»', characterId: null, kind: 'object', x: 6, y: 5 },
+   { id: 'loc-landmark', label: c.dm?.location || 'Сторожевая башня', characterId: null, kind: 'object', x: 10, y: 7 },
+   { id: 'loc-forest', label: 'Сердце Шепчущей пущи', characterId: null, kind: 'object', x: 13, y: 4 },
+   { id: 'loc-pass', label: 'Перевал Ветров', characterId: null, kind: 'object', x: 2, y: 2 },
+   { id: 'loc-danger', label: 'Забытые катакомбы (угроза)', characterId: null, kind: 'enemy', x: 14, y: 10 }
   );
  } else {
-  const startY = height - 2;
-  const startX = Math.floor(width / 2);
+  const startY = height - 2, startX = Math.floor(width / 2);
   heroes.forEach((h, idx) => {
    tokens.push({
     id: `hero-${h.id}`,
@@ -248,37 +275,39 @@ export function proceduralMap(c, focus = '', mode = 'tactical') {
   });
 
   const text = `${c.name} ${c.setting || ''} ${c.source || ''} ${focus}`.toLowerCase();
-  if (text.includes('башн') || text.includes('руин') || text.includes('крепост')) {
+  if (text.includes('таверн') || text.includes('трактир') || text.includes('зал')) {
+   for (let x = 0; x < width; x++) { terrain.push({ x, y: 0, type: 'wall' }); if (x !== 6 && x !== 7) terrain.push({ x, y: height - 1, type: 'wall' }); }
+   for (let y = 1; y < height - 1; y++) { terrain.push({ x: 0, y, type: 'wall' }); terrain.push({ x: width - 1, y, type: 'wall' }); }
+   terrain.push({ x: 6, y: height - 1, type: 'door', label: 'Дубовые двери' }, { x: 7, y: height - 1, type: 'door', label: 'Вход' });
+   terrain.push({ x: 11, y: 1, type: 'fire', label: 'Камин' }, { x: 4, y: 4, type: 'wood', label: 'Дубовый стол' }, { x: 9, y: 5, type: 'wood', label: 'Стол у очага' });
    tokens.push(
-    { id: 'obj-tower', label: 'Старая башня', characterId: null, kind: 'object', x: 7, y: 3 },
-    { id: 'obj-wall-1', label: 'Обломки стены (укрытие)', characterId: null, kind: 'object', x: 4, y: 6 },
-    { id: 'obj-wall-2', label: 'Каменная кладка', characterId: null, kind: 'object', x: 10, y: 7 },
-    { id: 'obj-tree', label: 'Сухое дерево', characterId: null, kind: 'object', x: 2, y: 10 },
-    { id: 'enemy-scout', label: 'Фигура у башни', characterId: null, kind: 'enemy', x: 7, y: 5 }
+    { id: 'obj-bar', label: 'Стойка трактирщика', characterId: null, kind: 'object', x: 5, y: 2 },
+    { id: 'obj-hearth', label: 'Очаг с огнём', characterId: null, kind: 'object', x: 11, y: 1 },
+    { id: 'obj-table-1', label: 'Стол завсегдатаев (укрытие)', characterId: null, kind: 'object', x: 4, y: 4 },
+    { id: 'obj-table-2', label: 'Сундук кладовой', characterId: null, kind: 'object', x: 2, y: 2 }
    );
-  } else if (text.includes('таверн') || text.includes('трактир') || text.includes('зал')) {
+  } else if (text.includes('башн') || text.includes('руин') || text.includes('крепост') || text.includes('подземел') || text.includes('пещер') || text.includes('склеп')) {
+   for (let x = 2; x <= 11; x++) if (x !== 6 && x !== 7) terrain.push({ x, y: 1, type: 'wall' });
+   for (const [x, y] of [[2,2],[2,3],[11,2],[11,3],[4,5],[9,5],[3,8],[10,8]]) terrain.push({ x, y, type: 'stone', label: 'Каменная колонна (+2 КД)' });
+   terrain.push({ x: 7, y: 2, type: 'fire', label: 'Древняя жаровня' }, { x: 1, y: 6, type: 'pit', label: 'Провал в полу' }, { x: 6, y: 1, type: 'ruins', label: 'Разбитая арка' });
    tokens.push(
-    { id: 'obj-bar', label: 'Стойка трактирщика', characterId: null, kind: 'object', x: 7, y: 2 },
-    { id: 'obj-table-1', label: 'Дубовый стол', characterId: null, kind: 'object', x: 4, y: 6 },
-    { id: 'obj-table-2', label: 'Стол у очага', characterId: null, kind: 'object', x: 10, y: 6 },
-    { id: 'obj-hearth', label: 'Камин', characterId: null, kind: 'object', x: 12, y: 2 },
-    { id: 'obj-door', label: 'Входные двери', characterId: null, kind: 'object', x: 7, y: 13 }
-   );
-  } else if (text.includes('подземел') || text.includes('пещер') || text.includes('склеп') || text.includes('катакомб')) {
-   tokens.push(
-    { id: 'obj-altar', label: 'Древний алтарь', characterId: null, kind: 'object', x: 7, y: 3 },
-    { id: 'obj-pillar-1', label: 'Колонна зала', characterId: null, kind: 'object', x: 4, y: 6 },
-    { id: 'obj-pillar-2', label: 'Колонна зала', characterId: null, kind: 'object', x: 10, y: 6 },
-    { id: 'obj-rubble', label: 'Завал камней (укрытие)', characterId: null, kind: 'object', x: 3, y: 9 },
-    { id: 'enemy-1', label: 'Страж покоев', characterId: null, kind: 'enemy', x: 7, y: 5 }
+    { id: 'obj-altar', label: 'Руинный алтарь', characterId: null, kind: 'object', x: 7, y: 3 },
+    { id: 'obj-cover-l', label: 'Развал камней (укрытие)', characterId: null, kind: 'object', x: 4, y: 6 },
+    { id: 'obj-cover-r', label: 'Опрокинутая статуя', characterId: null, kind: 'object', x: 10, y: 6 },
+    { id: 'enemy-1', label: 'Страж руин', characterId: null, kind: 'enemy', ac: 13, hp: 18, maxHp: 18, x: 7, y: 4 }
    );
   } else {
+   for (let y = 0; y < height; y++) terrain.push({ x: 6, y, type: 'road' }, { x: 7, y, type: 'road' });
+   for (const [x, y] of [[1,2],[2,3],[1,7],[2,8],[11,2],[12,3],[11,6],[12,7],[11,9]]) terrain.push({ x, y, type: 'forest', label: 'Густые деревья' });
+   for (const [x, y] of [[9,0],[9,1],[10,2],[10,3],[9,4]]) terrain.push({ x, y, type: 'water', label: 'Лесной ручей' });
+   terrain.push({ x: 8, y: 2, type: 'bridge', label: 'Деревянный мосток' });
+   terrain.push({ x: 4, y: 8, type: 'fire', label: 'Походный костёр' });
+   terrain.push({ x: 4, y: 5, type: 'stone', label: 'Валун (укрытие +2 КД)' });
    tokens.push(
-    { id: 'obj-road', label: 'Тракт / тропа', characterId: null, kind: 'object', x: 7, y: 7 },
-    { id: 'obj-rock', label: 'Валун (укрытие)', characterId: null, kind: 'object', x: 4, y: 7 },
-    { id: 'obj-trees-1', label: 'Густой кустарник', characterId: null, kind: 'object', x: 11, y: 8 },
-    { id: 'obj-camp', label: 'Кострище', characterId: null, kind: 'object', x: 7, y: 10 },
-    { id: 'enemy-scout', label: 'Дозорный', characterId: null, kind: 'enemy', x: 7, y: 3 }
+    { id: 'obj-rock', label: 'Мшистый валун (укрытие)', characterId: null, kind: 'object', x: 4, y: 5 },
+    { id: 'obj-camp', label: 'Кострище привала', characterId: null, kind: 'object', x: 4, y: 8 },
+    { id: 'obj-wagon', label: 'Брошенная повозка', characterId: null, kind: 'object', x: 9, y: 7 },
+    { id: 'enemy-scout', label: 'Дозорный из засады', characterId: null, kind: 'enemy', ac: 13, hp: 14, maxHp: 14, x: 7, y: 2 }
    );
   }
  }
@@ -286,10 +315,14 @@ export function proceduralMap(c, focus = '', mode = 'tactical') {
  return gameMap({
   id: isWorld ? 'map-world' : ('map-' + Date.now()),
   name: name.slice(0, 120),
+  kind: isWorld ? 'world' : 'tactical',
+  biome,
   width,
   height,
   feetPerCell,
   description: description.slice(0, 3000),
+  terrain,
+  routes,
   tokens
  }, c);
 }
@@ -316,7 +349,7 @@ export async function generateTacticalMap(config, keys, c, observe, focus = '', 
   const systemPrompt = isWorld ? WORLD_MAP_GENERATOR_SYSTEM : MAP_GENERATOR_SYSTEM;
   const reply = await completeJSON(config, keys, systemPrompt, mapContext, observe, 'map-generate');
   const width = Math.max(8, Math.min(40, Number(reply?.width) || (isWorld ? 18 : 14)));
-  const height = Math.max(8, Math.min(40, Number(reply?.height) || (isWorld ? 16 : 14)));
+  const height = Math.max(8, Math.min(40, Number(reply?.height) || (isWorld ? 14 : 12)));
   const rawTokens = Array.isArray(reply?.tokens) ? reply.tokens : [];
   const tokens = [];
   const seenCoords = new Set();
@@ -337,6 +370,9 @@ export async function generateTacticalMap(config, keys, c, observe, focus = '', 
     label: String(t.label || 'Объект').slice(0, 80),
     characterId: charId,
     kind: ['hero', 'enemy', 'object'].includes(t.kind) ? t.kind : (charId ? 'hero' : 'object'),
+    ...(t.size && [1,2,3].includes(Number(t.size)) ? { size: Number(t.size) } : {}),
+    ...(Number.isInteger(t.ac) ? { ac: t.ac } : {}),
+    ...(Number.isInteger(t.hp) ? { hp: t.hp, maxHp: Number.isInteger(t.maxHp) ? t.maxHp : t.hp } : {}),
     x,
     y
    });
@@ -370,13 +406,19 @@ export async function generateTacticalMap(config, keys, c, observe, focus = '', 
    });
   }
 
+  const mapName = String(reply?.name || (focus ? `Карта: ${focus}` : (isWorld ? `Карта региона: ${c.setting || c.name}` : `Схема: ${c.dm?.location || c.name}`))).slice(0, 120);
+  const mapDesc = String(reply?.description || (isWorld ? `Обзорная карта региона ${width}×${height}.` : `Тактическая сетка ${width}×${height} для сцены.`)).slice(0, 3000);
   const map = {
    id: String(reply?.id || (isWorld ? 'map-world' : ('map-' + Date.now()))).slice(0, 100),
-   name: String(reply?.name || (focus ? `Карта: ${focus}` : (isWorld ? `Карта региона: ${c.setting || c.name}` : `Схема: ${c.dm?.location || c.name}`))).slice(0, 120),
+   name: mapName,
+   kind: isWorld ? 'world' : 'tactical',
+   biome: reply?.biome || inferBiome(mapName, `${mapDesc} ${c.setting || ''}`, isWorld ? 'world' : 'tactical'),
    width,
    height,
    feetPerCell: Math.max(1, Math.min(100000, Number(reply?.feetPerCell) || (isWorld ? 15000 : 5))),
-   description: String(reply?.description || (isWorld ? `Обзорная карта региона ${width}×${height}.` : `Тактическая сетка ${width}×${height} для сцены.`)).slice(0, 3000),
+   description: mapDesc,
+   terrain: Array.isArray(reply?.terrain) ? reply.terrain : [],
+   routes: Array.isArray(reply?.routes) ? reply.routes : [],
    tokens
   };
 
@@ -384,6 +426,54 @@ export async function generateTacticalMap(config, keys, c, observe, focus = '', 
  } catch (err) {
   return proceduralMap(c, focus, mode);
  }
+}
+
+const RANDOM_EVENT_SYSTEM = `Ты генератор живых D&D 5e / 2024 сцен для Ведущего. Создай ОДНО атмосферное событие указанного типа (encounter | loot | npc), органично вписанное в локацию, уровень героев и историю. Ответ СТРОГО JSON без markdown:
+- Если type="encounter": {"encounter":{"name":"Название","cr":"1","xp":200,"description":"Описание сцены","tactics":"Тактика врагов","enemies":[{"name":"Имя врага","ac":13,"hp":15,"initiativeBonus":2}]}}
+- Если type="loot": {"loot":{"name":"Заголовок находки","tier":"Обычный|Редкий","gold":18,"silver":25,"items":[{"name":"Предмет","category":"potion|treasure|tool|weapon|armor|quest","description":"Свойства"}]}}
+- Если type="npc": {"npc":{"name":"Имя NPC","race":"Народ","role":"Роль","attitude":"Нейтрален|Дружелюбен|Насторожен|Враждебен","trait":"Яркая черта/голос","secret":"Скрытая тайна для мастера"}}`;
+
+export async function generateRandomContent(config, keys, c, observe, type = 'encounter', useAi = false) {
+ const loc = c.dm?.location || c.setting || 'тракт';
+ if (useAi && config.provider !== 'demo') {
+  try {
+   const avgLvl = c.characters?.length ? Math.round(c.characters.reduce((s, h) => s + (h.level || 1), 0) / c.characters.length) : 1;
+   const promptData = { type, campaign: c.name, setting: (c.setting || '').slice(0, 800), location: loc, averageHeroLevel: avgLvl, heroes: (c.characters || []).map(h => h.name) };
+   const res = await completeJSON(config, keys, RANDOM_EVENT_SYSTEM, promptData, observe, 'random-gen');
+   if (type === 'encounter' && res?.encounter?.name) return { type: 'encounter', encounter: res.encounter };
+   if (type === 'loot' && res?.loot?.name) return { type: 'loot', loot: res.loot };
+   if (type === 'npc' && res?.npc?.name) return { type: 'npc', npc: res.npc };
+  } catch {}
+ }
+
+ if (type === 'encounter') {
+  const list = [
+   { name: 'Засада гоблинов-лучников', cr: '1', xp: 200, description: `В густых зарослях у локации «${loc}» натянуты тетивы! Трое разведчиков заняли укрытия на возвышении.`, tactics: 'Стреляют из-за валунов с половинного укрытия (+2 КД) и отступают в чащу.', enemies: [{ name: 'Гоблин-лучник A', ac: 13, hp: 7, initiativeBonus: 2 }, { name: 'Гоблин-лучник B', ac: 13, hp: 7, initiativeBonus: 2 }, { name: 'Вожак шайки', ac: 15, hp: 21, initiativeBonus: 2 }] },
+   { name: 'Стая лютых волков', cr: '2', xp: 300, description: `Холодный ветер доносит хриплый рык. Из тумана выступают три тени с горящими глазами, беря отряд в клещи.`, tactics: 'Атакуют с «Тактикой стаи» (преимущество рядом со стайником) и пытаются сбить с ног.', enemies: [{ name: 'Лютый альфа', ac: 14, hp: 37, initiativeBonus: 2 }, { name: 'Серый волк A', ac: 13, hp: 11, initiativeBonus: 2 }, { name: 'Серый волк B', ac: 13, hp: 11, initiativeBonus: 2 }] },
+   { name: 'Оживший страж руин', cr: '2', xp: 450, description: `Среди замшелых плит вспыхивает бирюзовая руна, и древняя каменная горгулья с треском отрывается от постамента.`, tactics: 'Защищает алтарь, пытается отбросить ближайшего героя в провал или сбить с ног.', enemies: [{ name: 'Каменный страж', ac: 15, hp: 45, initiativeBonus: 0 }] },
+   { name: 'Мародёры на разбитом обозе', cr: '1', xp: 250, description: `Ось купеческой телеги сломана в колее. Из теней с клинками выходят грабители, требуя выкуп за проход.`, tactics: 'Головорез связывает ближним боем, арбалетчик держится за телегой (+2 КД).', enemies: [{ name: 'Головорез с тесаком', ac: 13, hp: 22, initiativeBonus: 1 }, { name: 'Стрелок за телегой', ac: 14, hp: 16, initiativeBonus: 2 }] }
+  ];
+  return { type: 'encounter', encounter: list[Math.floor(Math.random() * list.length)] };
+ }
+ if (type === 'loot') {
+  const gp = Math.floor(Math.random() * 35) + 12;
+  const sp = Math.floor(Math.random() * 45) + 15;
+  const presets = [
+   { name: 'Тайник путника', tier: 'Обычный', item: { name: 'Зелье лечения (2d4+2 ОЗ)', category: 'potion', description: 'Тёплый рубиновый эликсир со вкусом корицы и мяты.' } },
+   { name: 'Шкатулка под полом', tier: 'Ценный', item: { name: 'Огранённый огненный агат (50 зм)', category: 'treasure', description: 'Полупрозрачный самоцвет с переливом углей внутри.' } },
+   { name: 'Сумка старого следопыта', tier: 'Обычный', item: { name: 'Светящийся камень маяка', category: 'tool', description: 'Хрустальный осколок, дающий тусклый свет на 15 футов по касанию.' } },
+   { name: 'Кольчужный свёрток', tier: 'Редкий', item: { name: 'Свиток Доспеха мага', category: 'quest', description: 'Тонкий пергамент с лазурными рунами защиты (1 круг).' } }
+  ];
+  const pick = presets[Math.floor(Math.random() * presets.length)];
+  return { type: 'loot', loot: { name: pick.name, tier: pick.tier, gold: gp, silver: sp, items: [pick.item] } };
+ }
+ const npcs = [
+  { name: 'Элрик Железнорук', race: 'Дварф', role: 'Бывший наёмник и картограф', attitude: 'Насторожен', trait: 'Шрам через переносицу, говорит рублеными фразами и стучит протезом по столу.', secret: 'Знает тайный обход под крепостью, но скрывает, что в прошлый раз там погиб его брат.' },
+  { name: 'Мириэль Теневая', race: 'Полуэльф', role: 'Травница и осведомитель', attitude: 'Нейтральна', trait: 'Говорит шёпотом, постоянно вертит в пальцах серебряную монету.', secret: 'Работает одновременно на городскую стражу и контрабандистов ради лекарства для матери.' },
+  { name: 'Бромми Свистун', race: 'Полурослик', role: 'Странствующий торговец древностями', attitude: 'Дружелюбен', trait: 'Весел, сыплет прибаутками и предлагает горячий сбитень.', secret: 'В глубине его телеги под двойным дном спрятана краденая печать баронского дома.' },
+  { name: 'Каэлия Ветрокрылая', race: 'Человек', role: 'Учёная жрица-астролог', attitude: 'Загадочна', trait: 'Записывает звёздные знаки углём прямо на манжетах плаща.', secret: 'Ищет древний обелиск, который вот-вот пробудится под ногами у героев.' }
+ ];
+ return { type: 'npc', npc: npcs[Math.floor(Math.random() * npcs.length)] };
 }
 export async function transcribe(config,keys,audio,mime,names=[],observe) {
  const log=telemetry(config,'stt',config.sttModel,observe,{audioSeconds:wavSeconds(audio)});

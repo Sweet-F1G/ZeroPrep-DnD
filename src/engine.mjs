@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import {skills,integer,sheet,requestRoll,rollResult,editions} from './rules.mjs';
+import {skills,integer,sheet,requestRoll,rollResult,editions,triggerConcentrationCheck} from './rules.mjs';
 import {proposeActions,applyActions} from './actions.mjs';
 import {heroRecords} from './progression.mjs';
 import {dmState,availableHints,spellAvailable} from './dm-state.mjs';
@@ -68,8 +68,9 @@ export function acceptReply(c,reply) {
 }
 export function approveProposal(c,id,accept) {
  const p=c.proposals.find(x=>x.id===id); if(!p) throw Error('Предложение уже обработано');
- if(accept) { const hero=c.characters.find(x=>x.id===p.characterId);let delta=p.hpDelta;if(delta<0){const absorbed=Math.min(hero.tempHp||0,-delta);hero.tempHp=(hero.tempHp||0)-absorbed;delta+=absorbed;}hero.hp=Math.max(0,Math.min(hero.maxHp,hero.hp+delta));if(hero.hp>0)hero.deathSaves={successes:0,failures:0};else hero.concentration=''; }
- c.journal.push({id:randomUUID(),role:'system',text:`${accept?'Подтверждено':'Отклонено'}: ${p.reason}; HP ${p.hpDelta>0?'+':''}${p.hpDelta}`,at:new Date().toISOString()});
+ let conc=null;
+ if(accept) { const hero=c.characters.find(x=>x.id===p.characterId);let delta=p.hpDelta;if(delta<0){const absorbed=Math.min(hero.tempHp||0,-delta);hero.tempHp=(hero.tempHp||0)-absorbed;delta+=absorbed;}hero.hp=Math.max(0,Math.min(hero.maxHp,hero.hp+delta));if(hero.hp>0){hero.deathSaves={successes:0,failures:0};if(p.hpDelta<0)conc=triggerConcentrationCheck(c,hero,-p.hpDelta);}else hero.concentration=''; }
+ c.journal.push({id:randomUUID(),role:'system',text:`${accept?'Подтверждено':'Отклонено'}: ${p.reason}; HP ${p.hpDelta>0?'+':''}${p.hpDelta}${conc?` · Концентрация: спасбросок Телосложения (Сл ${conc.dc})`:''}`,at:new Date().toISOString()});
  c.proposals=c.proposals.filter(x=>x.id!==id);
 }
 export function demoReply(c,input,roll) {

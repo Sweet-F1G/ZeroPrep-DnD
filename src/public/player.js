@@ -1,4 +1,5 @@
 import { playSfx } from '/sfx.mjs';
+import { renderTabletopBoard, isWorldMap } from '/board.mjs';
 
 const token = document.querySelector('meta[name="player-token"]')?.getAttribute('content') || '';
 const headers = {
@@ -19,6 +20,8 @@ let rollMode = 'normal'; // 'normal' | 'adv' | 'dis'
 let recentRolls = [];
 let eventSource = null;
 let isWhisperMode = false;
+let campaignRequestSequence = 0;
+let observedCombatTurn = null;
 
 // DOM Elements
 const connStatus = document.getElementById('connStatus');
@@ -143,12 +146,14 @@ function checkHttpsPromo(httpsPort) {
 }
 
 async function loadInitialState() {
+  const sequence = ++campaignRequestSequence;
   try {
     const query = new URLSearchParams();
     if (selectedCampaignId) query.set('id', selectedCampaignId);
     if (selectedHeroId) query.set('heroId', selectedHeroId);
     const url = `/api/player/state` + (query.toString() ? `?${query.toString()}` : '');
     const res = await fetch(url, { headers });
+    if (sequence !== campaignRequestSequence) return;
     if (!res.ok) {
       if (res.status === 403) {
         setConnectionState('offline', 'ОБНОВИТЕ СТРАНИЦУ');
@@ -158,6 +163,7 @@ async function loadInitialState() {
       throw new Error('Ошибка связи с сервером');
     }
     const data = await res.json();
+    if (sequence !== campaignRequestSequence) return;
     if (data.httpsPort) {
       checkHttpsPromo(data.httpsPort);
     }
@@ -171,8 +177,10 @@ async function loadInitialState() {
       renderInventory();
       renderMap();
       renderCombatBanner();
+      observedCombatTurn = currentCombatTurnKey();
     }
   } catch (e) {
+    if (sequence !== campaignRequestSequence) return;
     showToast('Не удалось загрузить данные игры');
     setConnectionState('offline', 'ОФФЛАЙН');
   }
@@ -188,30 +196,12 @@ function connectSSE() {
 
   eventSource.onopen = () => {
     setConnectionState('connected', 'ОНЛАЙН');
+    if (campaign) refreshCampaignState();
   };
 
   eventSource.addEventListener('campaign', async () => {
     // Campaign updated on PC Master screen
     await refreshCampaignState();
-  });
-
-  eventSource.addEventListener('combat-update', async (e) => {
-    try {
-      const data = JSON.parse(e.data);
-      if (campaign && data.campaignId === campaign.id) {
-        campaign.initiative = data.initiative;
-        renderCombatBanner();
-        const activeHero = getActiveHero();
-        const currentCombatant = (data.initiative?.order || [])[data.initiative?.turnIndex || 0];
-        if (currentCombatant && activeHero && (
-          currentCombatant.id === activeHero.id ||
-          currentCombatant.name?.toLowerCase() === activeHero.name?.toLowerCase()
-        )) {
-          showToast('⚔️ ТВОЙ ХОД в бою!');
-          if (navigator.vibrate) navigator.vibrate([100, 50, 100]);
-        }
-      }
-    } catch {}
   });
 
   eventSource.addEventListener('campaign-switch', async (e) => {
@@ -257,6 +247,7 @@ window.addEventListener('online', () => {
 });
 
 async function refreshCampaignState(targetCampaignId = null) {
+  const sequence = ++campaignRequestSequence;
   try {
     const idToFetch = targetCampaignId || selectedCampaignId;
     const query = new URLSearchParams();
@@ -264,6 +255,7 @@ async function refreshCampaignState(targetCampaignId = null) {
     if (selectedHeroId) query.set('heroId', selectedHeroId);
     const url = `/api/player/state` + (query.toString() ? `?${query.toString()}` : '');
     const res = await fetch(url, { headers });
+    if (sequence !== campaignRequestSequence) return;
     if (!res.ok) {
       if (res.status === 403) {
         setConnectionState('offline', 'ОБНОВИТЕ СТРАНИЦУ');
@@ -272,6 +264,7 @@ async function refreshCampaignState(targetCampaignId = null) {
       return;
     }
     const data = await res.json();
+    if (sequence !== campaignRequestSequence) return;
     if (data.httpsPort) {
       checkHttpsPromo(data.httpsPort);
     }
@@ -287,7 +280,12 @@ async function refreshCampaignState(targetCampaignId = null) {
       renderInventory();
       renderMap();
       renderCombatBanner();
-
+      const turn = currentCombatTurnKey();
+      if (turn && observedCombatTurn !== turn && isActiveHeroTurn()) {
+        showToast('⚔️ Ваш ход в бою');
+        navigator.vibrate?.([100, 50, 100]);
+      }
+      observedCombatTurn = turn;
       if (campaign?.pending && campaign.pending.id !== prevPendingId && campaign.pending.characterId === getActiveHero()?.id) {
         showToast('🎲 Мастер ожидает ваш бросок d20!');
         if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
@@ -732,6 +730,24 @@ function initRestControls() {
   }
 }
 
+function currentCombatant() {
+  const initiative = campaign?.initiative;
+  if (!initiative?.active) return null;
+  return (initiative.combatants || initiative.order || [])[initiative.turnIndex ?? 0] || null;
+}
+
+function currentCombatTurnKey() {
+  if (!campaign?.initiative?.active) return null;
+  const {round, turnIndex} = campaign.initiative;
+  return JSON.stringify([campaign.id, campaign.encounter?.id, round, turnIndex, currentCombatant()?.id]);
+}
+
+function isActiveHeroTurn() {
+  const fighter = currentCombatant();
+  const hero = getActiveHero();
+  return !!hero && !!fighter && (fighter.characterId || fighter.id) === hero.id;
+}
+
 function renderCombatBanner() {
   const banner = document.getElementById('playerCombatBanner');
   if (!banner) return;
@@ -745,16 +761,12 @@ function renderCombatBanner() {
   const turnEl = document.getElementById('playerCombatTurn');
   if (roundEl) roundEl.textContent = `Раунд ${init.round || 1}`;
   
-  const currentCombatant = (init.order || [])[init.turnIndex || 0];
-  const activeHero = getActiveHero();
-  const isMyTurn = currentCombatant && activeHero && (
-    currentCombatant.id === activeHero.id ||
-    currentCombatant.name?.toLowerCase() === activeHero.name?.toLowerCase()
-  );
-
-  banner.classList.toggle('your-turn', !!isMyTurn);
+  const fighter = currentCombatant();
+  const isMyTurn = isActiveHeroTurn();
+  banner.classList.toggle('your-turn', isMyTurn);
   if (turnEl) {
-    turnEl.textContent = isMyTurn ? '🔥 ТВОЙ ХОД!' : `Ходит: ${currentCombatant?.name || '—'}`;
+    const text = isMyTurn ? 'Ваш ход' : `Ходит: ${fighter?.name || '—'}`;
+    if (turnEl.textContent !== text) turnEl.textContent = text;
   }
 }
 
@@ -810,10 +822,10 @@ function initMapControls() {
 }
 
 function applyMapZoom() {
-  const table = document.querySelector('.tactical-grid-table');
+  const table = document.querySelector('.tb-coord-wrap, .tactical-grid-table');
   if (table) {
     table.style.transform = `scale(${mapZoomLevel})`;
-    table.style.transformOrigin = 'top center';
+    table.style.transformOrigin = 'top left';
   }
 }
 
@@ -1170,182 +1182,52 @@ function renderMap() {
 
   const maps = campaign.maps || [];
   if (maps.length === 0) {
-    renderArea.innerHTML = '<p class="empty-note">Карта местности пока не развёрнута Мастером.<br><small style="color:var(--text-muted);margin-top:6px;display:block;">Мастер может начертить тактическую сетку или карту региона на экране стола.</small></p>';
+    renderArea.innerHTML = '<p class="empty-note">Карта местности пока не развёрнута Мастером.<br><small style="color:var(--text-muted);margin-top:6px;display:block;">Мастер может начертить тактическую доску или карту региона на экране стола.</small></p>';
     if (scaleInfo) scaleInfo.textContent = 'Нет активных карт';
     if (legendEl) legendEl.innerHTML = '';
     if (mapSelect) mapSelect.innerHTML = '<option value="">Нет карт</option>';
     return;
   }
 
-  // Populate map dropdown
   if (mapSelect) {
     const currentId = selectedMapId && maps.some(m => m.id === selectedMapId) ? selectedMapId : maps[0].id;
     selectedMapId = currentId;
     mapSelect.innerHTML = maps.map(m => {
-      const isWorld = (m.feetPerCell >= 500) || /мир|регион|тракт|королевств|земл/iu.test(m.name);
-      const icon = isWorld ? '🌍' : '⚔️';
+      const icon = isWorldMap(m) ? '📜' : '⚔️';
       return `<option value="${m.id}" ${m.id === currentId ? 'selected' : ''}>${icon} ${escapeHtml(m.name)} (${m.width}×${m.height})</option>`;
     }).join('');
   }
 
   const activeMap = maps.find(m => m.id === selectedMapId) || maps[0];
-  const isWorld = (activeMap.feetPerCell >= 500) || /мир|регион|тракт|королевств|земл/iu.test(activeMap.name);
-  const scaleText = isWorld 
-    ? (activeMap.feetPerCell >= 5000 ? `1 кл = ${(activeMap.feetPerCell / 5280).toFixed(1)} мили (~1 лига)` : `1 кл = ${activeMap.feetPerCell} фт`)
-    : `1 кл = ${activeMap.feetPerCell || 5} фт`;
+  const world = isWorldMap(activeMap);
+  const scaleText = world ? `1 кл = ${activeMap.scaleMiles || 5} миль` : `1 кл = ${activeMap.feetPerCell || 5} фт`;
 
   if (scaleInfo) {
-    scaleInfo.innerHTML = `<strong>${isWorld ? '🌍 Карта региона' : '⚔️ Тактическая схема'}:</strong> ${escapeHtml(activeMap.name)} · <span>${activeMap.width}×${activeMap.height}</span> · <span>${scaleText}</span>`;
+    scaleInfo.innerHTML = `<strong>${world ? '📜 Карта региона' : '⚔️ Тактическая доска'}:</strong> ${escapeHtml(activeMap.name)} · <span>${activeMap.width}×${activeMap.height}</span> · <span>${scaleText}</span>`;
   }
 
-  const width = activeMap.width || 12;
-  const height = activeMap.height || 12;
-  const tokens = activeMap.tokens || [];
-
-  const colLabels = Array.from({ length: width }, (_, i) => String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : ''));
-
-  // Build grid HTML
-  let html = `<div class="tactical-grid-wrapper ${mapPixelTheme ? 'pixel-theme' : ''}">`;
-
-  // Check if there is an artistic illustration banner
-  const mapImage = (campaign.images || []).filter(i => i.status === 'ready' && (i.kind === 'scene' || i.kind === 'map') && /карт|картограф|map|overworld|регион/iu.test(i.prompt || '')).slice(-1)[0];
-  if (mapImage && mapImage.file) {
-    html += `
-      <div class="map-illustration-banner">
-        <img src="/images/${mapImage.file}" alt="Карта сцены" class="map-banner-img">
-        <div class="map-banner-badge">🎨 Иллюстрация окружения</div>
-      </div>
-    `;
-  }
-
-  html += `<table class="tactical-grid-table"><thead><tr><th class="tactical-coord-header corner"></th>`;
-  for (let x = 0; x < width; x++) {
-    html += `<th class="tactical-coord-header col-header">${colLabels[x]}</th>`;
-  }
-  html += `</tr></thead><tbody>`;
-
-  for (let y = 0; y < height; y++) {
-    html += `<tr><th class="tactical-coord-header row-header">${y + 1}</th>`;
-    for (let x = 0; x < width; x++) {
-      const cellTokens = tokens.filter(t => t.x === x && t.y === y);
-      const coordLabel = `${colLabels[x]}${y + 1}`;
-      const terrainClass = getCellTerrainClass(cellTokens);
-
-      let isShrouded = false;
-      if (activeMap.fogOfWar) {
-        const coordKey = `${x},${y}`;
-        const isRevealed = activeMap.revealedCells && activeMap.revealedCells.includes(coordKey);
-        if (!isRevealed) {
-          const heroTokens = tokens.filter(t => t.kind === 'hero');
-          const inHeroVision = heroTokens.some(h => Math.max(Math.abs(h.x - x), Math.abs(h.y - y)) <= 6);
-          if (!inHeroVision) isShrouded = true;
-        }
-      }
-
-      if (isShrouded) {
-        html += `<td class="tactical-grid-cell cell-player-fog ${terrainClass}" data-coord="${coordLabel}" data-x="${x}" data-y="${y}" title="${coordLabel}: Туман войны">🌫️</td>`;
-      } else if (cellTokens.length > 0) {
-        const topToken = cellTokens[0];
-        const kind = topToken.kind || 'object';
-        const icon = getTokenIcon(topToken);
-        const tokenLabel = topToken.label || topToken.id || 'Маркер';
-        const countBadge = cellTokens.length > 1 ? `<span class="cell-multi-badge">${cellTokens.length}</span>` : '';
-
-        html += `
-          <td class="tactical-grid-cell has-token token-${kind} ${terrainClass}" 
-              data-coord="${coordLabel}" 
-              data-x="${x}"
-              data-y="${y}"
-              data-tokens="${escapeHtml(JSON.stringify(cellTokens))}"
-              title="${coordLabel}: ${escapeHtml(tokenLabel)}">
-            <span class="token-icon">${icon}</span>
-            ${countBadge}
-          </td>
-        `;
-      } else {
-        html += `<td class="tactical-grid-cell empty-cell ${terrainClass}" data-coord="${coordLabel}" data-x="${x}" data-y="${y}">·</td>`;
-      }
-    }
-    html += `</tr>`;
-  }
-
-  html += `</tbody></table></div>`;
-
-  if (activeMap.description) {
-    html += `<p class="map-card-desc">📜 ${escapeHtml(activeMap.description)}</p>`;
-  }
-
-  renderArea.innerHTML = html;
-  applyMapZoom();
-
-  // Cell click inspection
-  renderArea.querySelectorAll('.tactical-grid-cell').forEach(cell => {
-    cell.addEventListener('click', () => {
-      renderArea.querySelectorAll('.tactical-grid-cell.selected-cell').forEach(c => c.classList.remove('selected-cell'));
-      cell.classList.add('selected-cell');
-
-      const coord = cell.dataset.coord;
-      const x = parseInt(cell.dataset.x, 10);
-      const y = parseInt(cell.dataset.y, 10);
-      const tokensData = cell.dataset.tokens ? JSON.parse(cell.dataset.tokens) : [];
-      const detailEl = document.getElementById('mapCellDetail');
-
-      // Distance from current hero
-      const activeHero = getActiveHero();
-      let heroDistStr = '';
-      if (activeHero && Number.isInteger(x) && Number.isInteger(y)) {
-        const heroToken = tokens.find(t => t.kind === 'hero' && (
-          (t.label || '').toLowerCase().includes(activeHero.name.toLowerCase()) ||
-          activeHero.name.toLowerCase().includes((t.label || '').toLowerCase())
-        )) || tokens.find(t => t.kind === 'hero');
-
-        if (heroToken && Number.isInteger(heroToken.x) && Number.isInteger(heroToken.y)) {
-          const dx = Math.abs(x - heroToken.x);
-          const dy = Math.abs(y - heroToken.y);
-          const cellsDist = Math.max(dx, dy);
-          const feetDist = cellsDist * (activeMap.feetPerCell || 5);
-          heroDistStr = ` · Дистанция от ${escapeHtml(heroToken.label || activeHero.name)}: <strong>${feetDist} фт</strong> (${cellsDist} кл)`;
-        }
-      }
-
+  const hero = getActiveHero();
+  renderTabletopBoard(renderArea, {
+    map: activeMap,
+    characters: campaign.characters || [],
+    initiative: campaign.initiative || null,
+    interactive: false,
+    zoomFit: true,
+    onInspectCell: info => {
       if (inspector) inspector.hidden = false;
-      if (detailEl) {
-        if (tokensData.length > 0) {
-          detailEl.innerHTML = `
-            <div class="cell-inspect-head">
-              <strong>Клетка ${coord}</strong>: ${tokensData.length === 1 ? '1 объект' : tokensData.length + ' объекта(-ов)'}${heroDistStr}
-            </div>
-            <div class="cell-inspect-tokens">
-              ${tokensData.map(t => `
-                <div class="inspect-token-pill ${t.kind || 'object'}">
-                  <span>${getTokenIcon(t)}</span>
-                  <strong>${escapeHtml(t.label || t.id)}</strong>
-                  <small>(${t.kind === 'hero' ? 'Герой' : t.kind === 'enemy' ? 'Враг / Опасность' : 'Ориентир / Местность'})</small>
-                </div>
-              `).join('')}
-            </div>
-          `;
-        } else {
-          detailEl.innerHTML = `<span style="color:var(--text-muted);">Клетка <strong>${coord}</strong>: свободное пространство (${scaleText})${heroDistStr}.</span>`;
-        }
-      }
-    });
+      const detailEl = document.getElementById('mapCellDetail');
+      if (!detailEl) return;
+      const distStr = hero && Number.isFinite(info.heroDistance)
+        ? ` · До ${escapeHtml(hero.name)}: <strong>${info.heroDistance} ${world ? 'миль' : 'фт'}</strong>`
+        : '';
+      const toks = info.tokens || [];
+      detailEl.innerHTML = toks.length
+        ? `<div class="cell-inspect-head"><strong>Клетка ${info.coord}</strong>${distStr}</div><div class="cell-inspect-tokens">${toks.map(t => `<div class="inspect-token-pill ${t.kind || 'object'}"><strong>${escapeHtml(t.label || t.id)}</strong></div>`).join('')}</div>`
+        : `<span style="color:var(--text-muted);">Клетка <strong>${info.coord}</strong>: ${info.terrainLabel || 'свободное поле'}${distStr}</span>`;
+    }
   });
-
-  // Token Legend
-  if (legendEl) {
-    const heroesCount = tokens.filter(t => t.kind === 'hero').length;
-    const enemiesCount = tokens.filter(t => t.kind === 'enemy').length;
-    const objectsCount = tokens.filter(t => t.kind !== 'hero' && t.kind !== 'enemy').length;
-
-    legendEl.innerHTML = `
-      <div class="legend-badges-row">
-        <span class="legend-badge hero">🛡️ Отряд: ${heroesCount}</span>
-        ${enemiesCount > 0 ? `<span class="legend-badge enemy">💀 Враги / Опасности: ${enemiesCount}</span>` : ''}
-        <span class="legend-badge object">◇ Ориентиры: ${objectsCount}</span>
-      </div>
-    `;
-  }
+  applyMapZoom();
+  if (legendEl) legendEl.innerHTML = '';
 }
 
 function getCellTerrainClass(tokens) {

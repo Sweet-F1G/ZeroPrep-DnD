@@ -6,11 +6,11 @@ const pick=(value,keys)=>Object.fromEntries(keys.filter(key=>value?.[key]!==unde
 export function cachedCampaignContext(c){
  const context=campaignContext(c);
  const reference={name:c.name,edition:c.edition||'legacy',setting:c.setting,persona:c.persona||'realist_dreamer',profile:c.profile||null,source:c.source||'',
-  world:(c.dm?.world||[]).filter(w=>['npc','faction','quest','location'].includes(w.kind)).map(w=>pick(w,['id','kind','name','description','location','attitude','stage','links'])),
+  world:(c.dm?.world||[]).map(w=>pick(w,['id','kind','name','description','aliases'])),
   characters:c.characters.map(h=>({id:h.id,name:h.name,bio:h.bio,description:h.description,className:h.className,notes:h.notes||'',features:h.features||[],spells:(h.spells||[]).map(s=>without(s,['prepared'])),resources:(h.resources||[]).map(r=>without(r,['current','readyAt']))})),
   inventory:(c.inventory||[]).map(i=>without(i,['iconId','quantity','charges','equipped','attuned','ownerId','carrierId','containerId']))};
  const state=without(context,['name','edition','setting','profile','source','sourceIsExcerpt','inventoryIsExcerpt']);
- if(state.dm?.world)state.dm.world=state.dm.world.filter(w=>w.kind==='clue'||w.kind==='threat');
+ if(state.dm)state.dm.world=(c.dm?.world||[]).map(w=>pick(w,['id','kind','state','location','attitude','stage','deadlineMinutes','links','visibility','sourceId','updatedAt']));
  state.characters=c.characters.map(h=>({
   ...without(context.characters.find(v=>v.id===h.id),['name','bio','description','className','notes','notesIsExcerpt','features','spells','resources']),
   ...pick(h,['abilityScores','proficiency','training','saveTraining','bonusMode']),

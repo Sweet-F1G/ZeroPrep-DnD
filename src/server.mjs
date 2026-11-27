@@ -1,9 +1,10 @@
 import {spokenRoll} from './public/voice-input.mjs';
 import {AudioStreams} from './audio-stream.mjs';
-import {gameMap} from './maps.mjs';
+import {gameMap,moveMapToken} from './maps.mjs';
+import {combatView,performAttack} from './combat.mjs';
 import {applyScenario} from './scenarios.mjs';
 import {buildPortraitPrompt} from './public/portrait-prompt.mjs';
-import {dmState,publicDM,worldRecord} from './dm-state.mjs';import {heroRecords} from './progression.mjs';
+import {dmState,publicDM,worldRecord,dmAction} from './dm-state.mjs';import {heroRecords} from './progression.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import {execSync,spawn} from 'node:child_process';
@@ -17,10 +18,11 @@ import {queueIllustration,checkIllustration,imageFingerprint,saveOpenAIImage} fr
 import {createCampaignStore} from './campaign-store.mjs';
 import {applyActions,approveAction,localCommand,proposeActions,playerSpeech} from './actions.mjs';
 import {memoryRecord,searchArchive,operationHash,remember} from './memory.mjs';
+import {buildCampaignGraph} from './memory-graph.mjs';
 import {validateInventory,inventoryItem} from './inventory.mjs';
 import {integer,useResource,rest} from './rules.mjs';
 import {makeCampaign,character,checkpoint,undo,resolveRoll,acceptReply,approveProposal,demoReply,updateReactionClock} from './engine.mjs';
-import {defaults,generate,summarize,transcribe,speech,poolMetadata,usesGroqKey,createLiveSession,generateImage,speechChunks,generateTacticalMap} from './providers.mjs';
+import {defaults,generate,summarize,transcribe,speech,poolMetadata,usesGroqKey,createLiveSession,generateImage,speechChunks,generateTacticalMap,generateRandomContent} from './providers.mjs';
 import {localVoiceStatus,sileroSpeech,sileroSpeakers,closeLocalVoice} from './local-voice.mjs';
 import {edgeVoiceStatus,edgeSpeech,edgeVoices} from './edge-voice.mjs';
 import {beginSessionZero,sessionZeroTurn,restoreSessionZero} from './session-zero.mjs';
@@ -43,7 +45,7 @@ const playerToken=process.env.SKAZITEL_PLAYER_TOKEN||randomBytes(16).toString('h
 function isLoopback(req){const addr=req.socket.remoteAddress||'';return addr==='::1'||/^127\./.test(addr)||/^::ffff:127\./i.test(addr);}
 function getLanIps(){const ips=[];try{const ifaces=os.networkInterfaces();for(const name of Object.keys(ifaces)){for(const iface of ifaces[name]||[]){if(iface.family==='IPv4'&&!iface.internal)ips.push(iface.address);}}}catch{}return ips;}
 const sseClients=new Set();
-function broadcast(eventName,data){const payload=`event: ${eventName}\ndata: ${JSON.stringify(data)}\n\n`;for(const client of sseClients){try{client.write(payload);}catch{sseClients.delete(client);}}}
+function broadcast(eventName,data){for(const client of sseClients){try{let payloadData=data;if(client.playerOnly&&eventName==='combat-update'){const c=campaigns.find(x=>x.id===data.campaignId);const initiative=c?playerInitiative(c):null;payloadData={campaignId:data.campaignId,initiative,current:initiative?.combatants?.[initiative.turnIndex]||null};}client.write(`event: ${eventName}\ndata: ${JSON.stringify(payloadData)}\n\n`);}catch{sseClients.delete(client);}}}
 function broadcastLanConnections(){broadcast('lan-clients',{count:sseClients.size});}
 let config={...defaults},keys={},campaigns=[];const busy=new Set();
 const keysReady=(async()=>{try{keys=await keyStore.load();}catch(e){keyStorageError=e.message;}finally{keysLoading=false;}})();
@@ -77,13 +79,21 @@ function lockPlayerCampaign(b,req){
  busy.add(original.id);req.playerCampaignLock=original.id;
  return structuredClone(original);
 }
+function assertCombatReady(c){if(c.pending||c.reaction||c.delivery||c.proposals?.length)throw Error('Сначала завершите текущий бросок, угрозу, озвучку или изменения HP');}
 function playerMap(map){
  if(!map.fogOfWar)return map;
  const revealed=new Set(map.revealedCells||[]),heroes=(map.tokens||[]).filter(t=>t.kind==='hero');
- const visible=t=>revealed.has(`${t.x},${t.y}`)||heroes.some(h=>Math.max(Math.abs(h.x-t.x),Math.abs(h.y-t.y))<=6);
- return {...map,tokens:(map.tokens||[]).filter(visible)};
+ const visible=(x,y)=>revealed.has(`${x},${y}`)||heroes.some(h=>Math.max(Math.abs(h.x-x),Math.abs(h.y-y))<=6);
+ const tokens=(map.tokens||[]).filter(t=>visible(t.x,t.y));
+ const terrain=Array.isArray(map.terrain)?map.terrain.filter(cell=>visible(cell.x,cell.y)):undefined;
+ return {...map,tokens,...(terrain?{terrain}:{})};
 }
-function publicCampaign(c){const {undo,source,...rest}=c;return {...rest,dm:publicDM(c.dm),actionProposals:(c.actionProposals||[]).map(p=>p.action.type==='world.update'&&(p.action.entry?.visibility==='gm'||c.dm?.world?.some(w=>w.id===p.action.entry?.id&&w.visibility==='gm'))?{...p,reason:'Скрытая запись мира',action:{type:'world.update',entry:{visibility:'gm'}}}:p),journal:c.journal.slice(-120),journalTotal:c.journal.length,receipts:undefined,delivery:publicDelivery(c.delivery),summaryValid:summaryValid(c),sourceLength:source.length,canUndo:undo.length>0};}
+function playerInitiative(c){
+ const view=combatView(c);if(!view)return null;
+ const hidden=new Set();for(const map of c.maps||[]){if(!map.fogOfWar)continue;const visible=new Set(playerMap(map).tokens.map(t=>t.id));for(const t of map.tokens||[])if(t.kind==='enemy'&&!visible.has(t.id))hidden.add(t.id);}
+ return {...view,combatants:view.combatants.map(x=>hidden.has(x.id)?{id:x.id,kind:'enemy',name:'Неизвестный противник',hidden:true}:x)};
+}
+function publicCampaign(c){const {undo,source,...rest}=c;return {...rest,initiative:combatView(c),dm:publicDM(c.dm),actionProposals:(c.actionProposals||[]).map(p=>p.action.type==='world.update'&&(p.action.entry?.visibility==='gm'||c.dm?.world?.some(w=>w.id===p.action.entry?.id&&w.visibility==='gm'))?{...p,reason:'Скрытая запись мира',action:{type:'world.update',entry:{visibility:'gm'}}}:p),journal:c.journal.slice(-120),journalTotal:c.journal.length,receipts:undefined,delivery:publicDelivery(c.delivery),summaryValid:summaryValid(c),sourceLength:source.length,canUndo:undo.length>0};}
 function state(){return {config,storage:campaignStore.status(),lastTextRoute,usage:usageStore.report(),usageError,keyStorage:{persistent:keyStore.persistent,loading:keysLoading,error:keyStorageError},localVoice:voiceStatus,edgeVoice:edgeStatus,keyPools:poolMetadata(config,keys),keysPresent:Object.fromEntries(Object.entries(poolMetadata(config,keys)).map(([k,v])=>[k,v.length>0])),campaigns:campaigns.map(publicCampaign)};}
 function json(res,obj,status=200){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(obj));}
 async function body(req){let size=0,chunks=[];for await(const chunk of req){size+=chunk.length;if(size>20e6)throw Error('Запрос слишком большой (максимум 20 МБ)');chunks.push(chunk);}return JSON.parse(Buffer.concat(chunks).toString()||'{}');}
@@ -185,7 +195,7 @@ const serverHandler=async(req,res)=>{
      }
     }catch{res.writeHead(404);return res.end();}
    }
-    const assets={'/':'index.html','/app.js':'app.js','/i18n.mjs':'i18n.mjs','/ambient-sound.mjs':'ambient-sound.mjs','/sfx.mjs':'sfx.mjs','/style.css':'style.css','/voice-input.mjs':'voice-input.mjs','/speech-prefetch.mjs':'speech-prefetch.mjs','/live-voice.mjs':'live-voice.mjs','/rule-data.mjs':'rule-data.mjs','/attribution.txt':'attribution.txt','/player':'player.html','/player.html':'player.html','/player.js':'player.js','/player.css':'player.css','/qrcode.js':'qrcode.js'};
+    const assets={'/':'index.html','/app.js':'app.js','/board.mjs':'board.mjs','/board.css':'board.css','/graph-view.mjs':'graph-view.mjs','/i18n.mjs':'i18n.mjs','/ambient-sound.mjs':'ambient-sound.mjs','/sfx.mjs':'sfx.mjs','/style.css':'style.css','/voice-input.mjs':'voice-input.mjs','/speech-prefetch.mjs':'speech-prefetch.mjs','/live-voice.mjs':'live-voice.mjs','/rule-data.mjs':'rule-data.mjs','/attribution.txt':'attribution.txt','/player':'player.html','/player.html':'player.html','/player.js':'player.js','/player.css':'player.css','/qrcode.js':'qrcode.js'};
     let file=assets[url.pathname];
     if(!file&&/^\/[a-zA-Z0-9_-]+\.(?:mjs|js|css|txt)$/.test(url.pathname)){
      const candidate=url.pathname.slice(1);
@@ -225,6 +235,7 @@ const serverHandler=async(req,res)=>{
     if(auth!==token&&auth!==playerToken)return json(res,{error:'Не авторизован'},403);
     res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','Access-Control-Allow-Origin':'*'});
     res.write(': ping\n\n');
+    res.playerOnly=auth===playerToken;
     sseClients.add(res);
     const cleanup=()=>{sseClients.delete(res);broadcastLanConnections();};
     req.on('close',cleanup);res.on('close',cleanup);
@@ -243,13 +254,14 @@ const serverHandler=async(req,res)=>{
      if(auth===playerToken&&(j.isWhisper||/^🤫 \[Шёпотом для /.test(j.text||''))){
       return {id:j.id,role:j.role,at:j.at,isWhisper:true,characterId:j.characterId,characterName:j.characterName,text:`🤫 ${j.characterName||'Герой'} обменивается сообщением с Мастером...`};
      }
+     if(auth===playerToken&&j.playerText)return {...j,text:j.playerText,playerText:undefined};
      return j;
     });
     return json(res,{
      activeCampaignId:config.activeCampaignId||c.id,
      httpsPort,
      campaign:{
-      id:c.id,name:c.name,setting:c.setting,characters:c.characters,inventory:c.inventory||[],wallet:c.wallet||{group:0},loot:c.loot||[],maps:(c.maps||[]).map(playerMap),journal:journalSlice,initiative:c.initiative||null,encounter:c.encounter||null,pending:c.pending?.isWhisper&&auth===playerToken?{...c.pending,reason:'Скрытая проверка',stakes:'Последствия известны ведущему'}:c.pending||null,images:(c.images||[]).filter(i=>i.status==='ready')
+      id:c.id,name:c.name,setting:c.setting,characters:c.characters,inventory:c.inventory||[],wallet:c.wallet||{group:0},loot:c.loot||[],maps:(c.maps||[]).map(playerMap),journal:journalSlice,initiative:auth===playerToken?playerInitiative(c):combatView(c),encounter:c.encounter||null,pending:c.pending?.isWhisper&&auth===playerToken?{...c.pending,reason:'Скрытая проверка',stakes:'Последствия известны ведущему'}:c.pending||null,images:(c.images||[]).filter(i=>i.status==='ready')
      },
      campaigns:campaigns.map(x=>({id:x.id,name:x.name,heroesCount:x.characters?.length||0}))
     });
@@ -356,6 +368,7 @@ const serverHandler=async(req,res)=>{
     if(auth!==token&&auth!==playerToken)return json(res,{error:'Не авторизован'},403);
     const b=await body(req);
     const c=lockPlayerCampaign(b,req);
+    assertCombatReady(c);
     if(c.initiative?.active)throw Error('Бой уже идёт. Завершите его, прежде чем начать новый');
     if(!c.characters.length)throw Error('Добавьте хотя бы одного героя');
     const hasHeroRolls=b.heroRolls!==undefined;
@@ -376,49 +389,82 @@ const serverHandler=async(req,res)=>{
     if(Array.isArray(b.enemies)&&b.enemies.length){
      for(const en of b.enemies){
       const roll=Math.floor(Math.random()*20)+1;
-      combatants.push({id:en.id||randomUUID(),name:en.name||en.label||'Враг',initiative:roll+(en.mod||0),roll,mod:en.mod||0,kind:'enemy',hp:en.hp||15,maxHp:en.maxHp||15});
+      combatants.push({id:en.id||randomUUID(),name:String(en.name||en.label||'Враг').slice(0,80),initiative:roll+(en.mod||0),roll,mod:en.mod||0,kind:'enemy',hp:integer(en.hp??15,0,9999,'HP противника'),maxHp:integer(en.maxHp??en.hp??15,1,9999,'Максимум HP противника'),ac:integer(en.ac??12,0,50,'КД противника')});
      }
     }else if(map?.tokens){
      const enemies=map.tokens.filter(t=>t.kind==='enemy');
      for(const en of enemies){
       const roll=Math.floor(Math.random()*20)+1;
-      combatants.push({id:en.id,name:en.label||'Враг',initiative:roll,roll,mod:0,kind:'enemy',hp:15,maxHp:15});
+      combatants.push({id:en.id,name:en.label||'Враг',initiative:roll,roll,mod:0,kind:'enemy',hp:15,maxHp:15,ac:12});
      }
     }
+    if(new Set(combatants.map(x=>x.id)).size!==combatants.length)throw Error('Повторяющийся ID участника боя');
+    if(combatants.some(x=>x.kind==='enemy'&&x.hp>x.maxHp))throw Error('HP противника больше максимума');
     combatants.sort((a,b)=>b.initiative-a.initiative);
+    checkpoint(c);
     c.initiative={active:true,round:1,turnIndex:0,combatants};
-    c.encounter={active:true,id:randomUUID(),key:'combat-'+Date.now()};
+    if(!c.encounter?.active)dmAction(c,{type:'boundary.start',kind:'battle',key:'combat-'+randomUUID()},'combat-start');
     if(c.dm)c.dm.ambient='battle';
     const startMsg=`⚔️ Начало боя! Раунд 1. Очередь ходов: ${combatants.map(cb=>`${cb.name} (${cb.initiative})`).join(', ')}. Ход: ${combatants[0]?.name}.`;
-    c.journal.push({id:randomUUID(),role:'system',text:startMsg,at:new Date().toISOString()});
+    c.journal.push({id:randomUUID(),role:'system',text:startMsg,playerText:'⚔️ Начало боя. Очередь доступна в панели боя.',at:new Date().toISOString()});
     await commitCampaign(c);
     broadcast('combat-update',{campaignId:c.id,initiative:c.initiative});
     broadcast('campaign',{campaignId:c.id});
-    return json(res,{ok:true,initiative:c.initiative,message:startMsg});
+    return json(res,{ok:true,initiative:auth===playerToken?playerInitiative(c):combatView(c),message:auth===playerToken?'Бой начался':startMsg});
+   }
+   if(req.method==='POST'&&url.pathname==='/api/combat/enemy'){
+    if(!isLoopback(req)||req.headers['x-app-token']!==token)return json(res,{error:'Параметры противника доступны только ведущему'},403);
+    const b=await body(req);const c=lockPlayerCampaign(b,req);
+    if(!c.initiative?.active)throw Error('Сначала начните бой');
+    assertCombatReady(c);
+    const enemy=c.initiative.combatants.find(x=>x.id===b.combatantId&&x.kind==='enemy');if(!enemy)throw Error('Противник не найден');
+    const ac=integer(b.ac,0,50,'КД противника'),maxHp=integer(b.maxHp,1,9999,'Максимум HP противника'),hp=integer(b.hp,0,maxHp,'HP противника');
+    checkpoint(c);Object.assign(enemy,{ac,hp,maxHp});
+    c.journal.push({id:randomUUID(),role:'system',text:`⚔️ Параметры ${enemy.name}: КД ${ac}, HP ${hp}/${maxHp}.`,playerText:'⚔️ Состояние боя обновлено.',at:new Date().toISOString()});
+    await commitCampaign(c);broadcast('combat-update',{campaignId:c.id,initiative:combatView(c)});
+    return json(res,{ok:true,initiative:combatView(c)});
+   }
+   if(req.method==='POST'&&url.pathname==='/api/combat/attack'){
+    if(!isLoopback(req)||req.headers['x-app-token']!==token)return json(res,{error:'Атака доступна только ведущему на этом компьютере'},403);
+    const b=await body(req);const c=lockPlayerCampaign(b,req);
+    const requestId=typeof b.requestId==='string'?b.requestId.slice(0,100):'';
+    const fingerprint=operationHash({route:url.pathname,body:{...b,requestId:undefined}});
+    const receipt=requestId?c.receipts?.find(r=>r.id===requestId):null;
+    if(receipt){if(receipt.fingerprint!==fingerprint)throw Error('ID запроса уже использован для другого действия');return json(res,{ok:true,result:receipt.result,initiative:combatView(c),characters:c.characters});}
+    checkpoint(c);const result=performAttack(c,b);
+    c.journal[c.journal.length-1].playerText='⚔️ Атака разрешена. Состояние боя обновлено.';
+    if(requestId)c.receipts=[...(c.receipts||[]),{id:requestId,fingerprint,result}].slice(-100);
+    await commitCampaign(c);broadcast('combat-update',{campaignId:c.id,initiative:combatView(c)});
+    return json(res,{ok:true,result,initiative:combatView(c),characters:c.characters});
    }
    if(req.method==='POST'&&url.pathname==='/api/combat/next'){
     const auth=req.headers['x-app-token']||req.headers['x-player-token'];
     if(auth!==token&&auth!==playerToken)return json(res,{error:'Не авторизован'},403);
     const b=await body(req);
     const c=lockPlayerCampaign(b,req);
-    if(!c.initiative||!c.initiative.combatants?.length)throw Error('Бой не активен');
+    if(!c.initiative?.active||!c.initiative.combatants?.length)throw Error('Бой не активен');
+    assertCombatReady(c);
+    checkpoint(c);
     let {round,turnIndex,combatants}=c.initiative;
     turnIndex++;
     if(turnIndex>=combatants.length){round++;turnIndex=0;}
     c.initiative.round=round;c.initiative.turnIndex=turnIndex;
     const current=combatants[turnIndex];
     const turnMsg=`⚔️ Раунд ${round} · Ход переходит к: ${current.name}!`;
-    c.journal.push({id:randomUUID(),role:'system',text:turnMsg,at:new Date().toISOString()});
+    c.journal.push({id:randomUUID(),role:'system',text:turnMsg,playerText:`⚔️ Раунд ${round} · Очередь обновлена.`,at:new Date().toISOString()});
     await commitCampaign(c);
     broadcast('combat-update',{campaignId:c.id,initiative:c.initiative,current});
     broadcast('campaign',{campaignId:c.id});
-    return json(res,{ok:true,initiative:c.initiative,current});
+    const view=auth===playerToken?playerInitiative(c):combatView(c);return json(res,{ok:true,initiative:view,current:view.combatants[view.turnIndex]});
    }
    if(req.method==='POST'&&url.pathname==='/api/combat/end'){
     const auth=req.headers['x-app-token']||req.headers['x-player-token'];
     if(auth!==token&&auth!==playerToken)return json(res,{error:'Не авторизован'},403);
     const b=await body(req);
     const c=lockPlayerCampaign(b,req);
+    assertCombatReady(c);
+    if(!c.initiative?.active&&!c.encounter?.active)throw Error('Бой не активен');
+    checkpoint(c);
     c.initiative=null;
     if(c.encounter)c.encounter.active=false;
     if(c.dm)c.dm.ambient='camp';
@@ -434,53 +480,83 @@ const serverHandler=async(req,res)=>{
     if(auth!==token&&auth!==playerToken)return json(res,{error:'Не авторизован'},403);
     const b=await body(req);
     const c=lockPlayerCampaign(b,req);
-    const type=b.type||'encounter';
+    const type=['encounter','loot','npc'].includes(b.type)?b.type:'encounter';
+    const apply=Boolean(b.apply||b.applyToParty||b.saveToWorld);
+    const precomputed=apply&&((type==='encounter'&&b.encounter)||(type==='loot'&&b.loot)||(type==='npc'&&b.npc));
+    const useAi=!precomputed&&Boolean(b.useAi&&auth===token&&config.provider!=='demo');
+    if(useAi){await keysReady;costRequests++;}
+    let generated;
+    if(precomputed){
+     generated={[type]:b[type]};
+    }else{
+     try{generated=await generateRandomContent({...config},{...keys},c,observe,type,useAi);}
+     finally{if(useAi)costRequests--;}
+    }
     let result={};
     if(type==='encounter'){
-     const loc=c.dm?.location||c.setting||'окрестности';
-     const list=[
-      {name:'Засада гоблинов-лучников',desc:`В зарослях у дороги (${loc}) натянуты тетивы! Трое гоблинов приготовились стрелять из укрытия.`,enemies:[{label:'Гоблин-лучник A',kind:'enemy'},{label:'Гоблин-лучник B',kind:'enemy'},{label:'Вожак банды',kind:'enemy'}]},
-      {name:'Стая лютых волков',desc:`Ветер доносит глухой рык. Из тумана выходят волки с горящими голодными глазами, окружающие отряд.`,enemies:[{label:'Лютый вожак',kind:'enemy'},{label:'Серый волк A',kind:'enemy'},{label:'Серый волк B',kind:'enemy'}]},
-      {name:'Заброшенный алтарь предков',desc:`Среди замшелых камней пульсирует забытая руна. Воздух дрожит от магического напряжения.`,enemies:[{label:'Каменный страж',kind:'enemy'}]},
-      {name:'Караван торговца в беде',desc:`Телега купца застряла в глубокой колее со сломанной осью. Из темноты уже приближаются тени мародёров.`,enemies:[{label:'Головорез',kind:'enemy'},{label:'Разбойник',kind:'enemy'}]}
-     ];
-     result=list[Math.floor(Math.random()*list.length)];
-    }else if(type==='loot'){
-     const gp=Math.floor(Math.random()*35)+10;
-     const sp=Math.floor(Math.random()*50)+15;
-     const items=[
-      {name:'Зелье лечения (2d4+2 ОЗ)',category:'potion',description:'Красная шипящая жидкость с ароматом корицы.'},
-      {name:'Свиток доспеха мага',category:'scroll',description:'Пергамент с лазурными защитными рунами.'},
-      {name:'Ограненный агат (50 зм)',category:'treasure',description:'Глубокий полупрозрачный самоцвет с полосчатым узором.'},
-      {name:'Походная фляга гномьего эля',category:'food',description:'Крепкий бодрящий напиток, согревающий в долгом походе.'},
-      {name:'Серебряный перстень с соколом',category:'treasure',description:'Тонкая работа мастера с печатью благородного дома.'}
-     ];
-     const item=items[Math.floor(Math.random()*items.length)];
-     result={gp,sp,item,text:`Найдено: ${gp} зм, ${sp} см и «${item.name}»!`};
-     if(b.applyToParty){
+     const enc=generated.encounter||{};
+     const enemies=Array.isArray(enc.enemies)?enc.enemies:[];
+     const desc=enc.description||enc.desc||'';
+     result={...enc,desc,description:desc};
+     if(apply){
+      c.maps=c.maps||[];
+      let map=c.maps.find(m=>m.id===b.mapId)||[...c.maps].reverse().find(m=>m.kind!=='world')||c.maps[0];
+      if(!map){
+       map=gameMap({id:'map-'+randomUUID().slice(0,8),name:c.dm?.location||enc.name||'Стычка',kind:'tactical',biome:'forest',width:14,height:10});
+       c.maps.push(map);
+      }
+      const taken=new Set((map.tokens||[]).map(t=>`${t.x},${t.y}`));
+      enemies.forEach((en,idx)=>{
+       let tx=Math.max(1,map.width-3-(idx%2));
+       let ty=Math.max(1,Math.min(map.height-2,2+idx*2));
+       while(taken.has(`${tx},${ty}`)&&tx>0)tx--;
+       taken.add(`${tx},${ty}`);
+       map.tokens.push({
+        id:'en-'+randomUUID().slice(0,8),
+        label:en.name||en.label||`Враг ${idx+1}`,
+        kind:'enemy',
+        x:tx,y:ty,
+        hp:Number(en.hp)||undefined,
+        maxHp:Number(en.hp)||undefined,
+        ac:Number(en.ac)||undefined
+       });
+      });
+      c.journal.push({id:randomUUID(),role:'system',text:`🎲 Встреча: ${enc.name} (CR ${enc.cr||'?'}). ${desc}`,at:new Date().toISOString()});
+      await commitCampaign(c);
+     }
+     return json(res,{ok:true,type,encounter:result,result});
+    }
+    if(type==='loot'){
+     const loot=generated.loot||{};
+     const gp=Number(loot.gold??loot.gp??0),sp=Number(loot.silver??loot.sp??0);
+     const items=Array.isArray(loot.items)?loot.items:(loot.item?[loot.item]:[]);
+     const firstItem=items[0]||{name:'Трофей',category:'treasure',description:''};
+     result={...loot,gold:gp,silver:sp,gp,sp,items,item:firstItem,text:`Найдено: ${gp} зм, ${sp} см и «${firstItem.name}»!`};
+     if(apply){
       c.wallet=c.wallet||{group:0};
       c.wallet.group=(c.wallet.group||0)+(gp*100)+(sp*10);
       c.inventory=c.inventory||[];
-      c.inventory.push({id:randomUUID(),name:item.name,category:item.category,description:item.description,quantity:1,ownerId:'group',carrierId:'group',equipped:false});
+      for(const item of items){
+       c.inventory.push({id:randomUUID(),name:item.name,category:item.category||'treasure',description:item.description||'',quantity:Math.max(1,Number(item.quantity)||1),ownerId:'group',carrierId:'group',equipped:false});
+      }
+      c.journal.push({id:randomUUID(),role:'system',text:`💎 Добыча: +${gp} зм, +${sp} см, ${items.map(i=>i.name).join(', ')}`,at:new Date().toISOString()});
       await commitCampaign(c);
-      broadcast('campaign',{campaignId:c.id});
      }
-    }else if(type==='npc'){
-     const names=['Элрик Железнорук','Мириэль Теневая','Бромми Пузатый','Валтейн Седой','Каэлия Ветер','Дорн Молотобоец'];
-     const roles=['Странствующий бард','Осторожный травник','Бывший наёмник','Беглый послушник','Тайный агент гильдии воров'];
-     const traits=['Говорит тихим шёпотом, постоянно оглядываясь','Неприлично весел и сыплет старыми пословицами','Имеет глубокий шрам через бровь и мрачный взгляд','Ищет редкое снадобье для спасения родного дома'];
-     const name=names[Math.floor(Math.random()*names.length)];
-     const role=roles[Math.floor(Math.random()*roles.length)];
-     const trait=traits[Math.floor(Math.random()*traits.length)];
-     result={name,role,trait,text:`${name} (${role}). Характер: ${trait}.`};
-     if(b.saveToWorld){
-      c.dm=dmState(c.dm);
-      c.dm.world.push(worldRecord({kind:'npc',name,description:`${role}. ${trait}`,attitude:'Нейтрален'},'dm-generator'));
-      await commitCampaign(c);
-      broadcast('campaign',{campaignId:c.id});
-     }
+     return json(res,{ok:true,type,loot:result,result});
     }
-    return json(res,{ok:true,type,result});
+    const npc=generated.npc||{};
+    result={...npc,text:`${npc.name} (${npc.role}). ${npc.trait}`};
+    if(apply){
+     c.dm=dmState(c.dm);
+     const publicDesc=`${npc.race?npc.race+' · ':''}${npc.role}. ${npc.trait}${npc.hook?' Зацепка: '+npc.hook:''}`;
+     const npcRec=worldRecord({kind:'npc',name:npc.name,description:publicDesc,attitude:npc.attitude||'Нейтрален'},'dm-generator');
+     c.dm.world.push(npcRec);
+     if(npc.secret){
+      c.dm.world.push(worldRecord({kind:'clue',name:`Тайна: ${npc.name}`,description:npc.secret,visibility:'gm',links:[npcRec.id]},'dm-generator'));
+     }
+     await commitCampaign(c);
+    }
+    return json(res,{ok:true,type,npc:result,result});
    }
    if(req.method==='POST'&&url.pathname==='/api/map/fog'){
     if(!isLoopback(req)||req.headers['x-app-token']!==token)return json(res,{error:'Туманом управляет ведущий'},403);
@@ -495,10 +571,71 @@ const serverHandler=async(req,res)=>{
      for(let x=0;x<map.width;x++)for(let y=0;y<map.height;y++)map.revealedCells.push(`${x},${y}`);
     }else if(b.resetFog){
      map.revealedCells=[];
+    }else if(b.cell||Array.isArray(b.cells)){
+     const set=new Set(map.revealedCells||[]);
+     const list=Array.isArray(b.cells)?b.cells:[b.cell];
+     const reveal=b.revealed!==false;
+     for(const pt of list){
+      const x=Number(pt?.x),y=Number(pt?.y);
+      if(!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=map.width||y>=map.height)continue;
+      const key=`${x},${y}`;
+      if(reveal)set.add(key);else set.delete(key);
+     }
+     map.revealedCells=[...set];
     }
     await commitCampaign(c);
-    broadcast('campaign',{campaignId:c.id});
     return json(res,{ok:true,map});
+   }
+   if(req.method==='POST'&&url.pathname==='/api/map/move'){
+    if(!isLoopback(req)||req.headers['x-app-token']!==token)return json(res,{error:'Фигурки на карте перемещает ведущий'},403);
+    const b=await body(req);
+    const c=lockPlayerCampaign(b,req);
+    const moved=moveMapToken(c,{mapId:b.mapId,tokenId:b.tokenId,x:b.x,y:b.y});
+    await commitCampaign(c);
+    return json(res,{ok:true,map:moved.map,move:moved});
+   }
+   if(req.method==='POST'&&url.pathname==='/api/map/token'){
+    if(!isLoopback(req)||req.headers['x-app-token']!==token)return json(res,{error:'Объекты на карте изменяет ведущий'},403);
+    const b=await body(req);
+    const c=lockPlayerCampaign(b,req);
+    const idx=(c.maps||[]).findIndex(m=>m.id===b.mapId);
+    const targetIdx=idx>=0?idx:(c.maps?.length?0:-1);
+    if(targetIdx<0)throw Error('Карта не найдена');
+    const map=c.maps[targetIdx];
+    const action=b.action||'upsert';
+    if(action==='remove'){
+     map.tokens=(map.tokens||[]).filter(t=>t.id!==b.tokenId);
+    }else if(action==='terrain'){
+     const pt=b.terrainCell;
+     if(pt&&Number.isInteger(Number(pt.x))&&Number.isInteger(Number(pt.y))){
+      const tx=Number(pt.x),ty=Number(pt.y);
+      map.terrain=(map.terrain||[]).filter(cell=>cell.x!==tx||cell.y!==ty);
+      if(pt.type&&pt.type!=='clear')map.terrain.push({x:tx,y:ty,type:String(pt.type).slice(0,24),...(pt.label?{label:String(pt.label).slice(0,48)}:{})});
+     }
+     if(typeof b.biome==='string')map.biome=b.biome;
+    }else{
+     const tok=b.token||{};
+     const list=map.tokens||[];
+     const existingIdx=tok.id?list.findIndex(t=>t.id===tok.id):-1;
+     const nextToken={
+      id:tok.id||'tok-'+randomUUID().slice(0,8),
+      label:String(tok.label||'Метка').slice(0,48),
+      kind:['hero','enemy','npc','object','marker'].includes(tok.kind)?tok.kind:'npc',
+      x:Math.max(0,Math.min((map.width||12)-1,Math.round(Number(tok.x)||0))),
+      y:Math.max(0,Math.min((map.height||10)-1,Math.round(Number(tok.y)||0))),
+      size:[1,2,3].includes(Number(tok.size))?Number(tok.size):undefined,
+      hp:Number.isFinite(Number(tok.hp))?Number(tok.hp):undefined,
+      maxHp:Number.isFinite(Number(tok.maxHp))?Number(tok.maxHp):undefined,
+      ac:Number.isFinite(Number(tok.ac))?Number(tok.ac):undefined,
+      color:typeof tok.color==='string'?tok.color.slice(0,20):undefined
+     };
+     if(existingIdx>=0)list[existingIdx]={...list[existingIdx],...nextToken};
+     else list.push(nextToken);
+     map.tokens=list;
+    }
+    c.maps[targetIdx]=gameMap(map,c.characters||[]);
+    await commitCampaign(c);
+    return json(res,{ok:true,map:c.maps[targetIdx]});
    }
    if(req.method==='POST'&&(url.pathname==='/api/player/ptt'||url.pathname==='/api/player/turn'||url.pathname==='/api/player/transcribe')){
     const auth=req.headers['x-app-token']||req.headers['x-player-token'];
@@ -600,53 +737,96 @@ const serverHandler=async(req,res)=>{
   if(req.method==='GET'&&url.pathname==='/api/voice-latency')return json(res,{recent:voiceLatencies});
   if(req.method==='GET'&&url.pathname==='/api/usage')return json(res,{...usageStore.report(),error:usageError});
   if(req.method==='GET'&&url.pathname==='/api/export') {const c=campaigns.find(x=>x.id===url.searchParams.get('id'));if(!c)throw Error('Кампания не найдена');return json(res,{format:'skazitel-v1',campaign:c});}
-  if(url.pathname==='/api/openai/models'){
+  if(req.method==='GET'&&url.pathname==='/api/memory-graph'){
+   const c=campaigns.find(x=>x.id===url.searchParams.get('id'))||campaigns.find(x=>x.id===config.activeCampaignId)||campaigns[0];
+   if(!c)throw Error('Кампания не найдена');
+   const graph=buildCampaignGraph(c,{includeGm:true});
+   return json(res,{ok:true,campaignId:c.id,nodes:graph.nodes,edges:graph.edges,godNodes:graph.godNodes,communities:graph.communities,stats:graph.stats});
+  }
+  if(url.pathname==='/api/openai/models'||url.pathname==='/api/models'){
    await keysReady;
-   let apiKey;
+   let apiKey,reqProvider=url.searchParams.get('provider')||config.provider,reqBaseUrl=url.searchParams.get('baseUrl')||config.baseUrl;
+   if(url.pathname==='/api/openai/models')reqProvider='openai';
    if(req.method==='POST'){
     const b=await body(req);
     apiKey=b.apiKey?.trim();
+    if(b.provider)reqProvider=String(b.provider);
+    if(b.baseUrl)reqBaseUrl=String(b.baseUrl);
    }
+   const poolKind=reqProvider==='gemini'?'gemini':reqProvider==='compatible'?(usesGroqKey({provider:reqProvider,baseUrl:reqBaseUrl})?'groq':'compatible'):'openai';
    if(!apiKey){
-    const pool=keyPool(keys,'openai');
+    const pool=keyPool(keys,poolKind);
     apiKey=pool[0]?.key;
    }
-   if(!apiKey)return json(res,{ok:false,error:'OpenAI API-ключ не найден в настройках',models:[]});
+   if(!apiKey){
+    const label=reqProvider==='openai'?'OpenAI':reqProvider==='gemini'?'Gemini':reqProvider.toUpperCase();
+    return json(res,{ok:false,error:`${label} API-ключ не найден в настройках`,models:[]});
+   }
    try{
-    const r=await fetch('https://api.openai.com/v1/models',{
+    if(reqProvider==='gemini'){
+     const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,{signal:AbortSignal.timeout(8000)});
+     if(!r.ok){const errData=await r.json().catch(()=>({}));return json(res,{ok:false,error:errData.error?.message||`Ошибка Gemini (${r.status})`,models:[]});}
+     const data=await r.json();
+     const prio=m=>{
+      if(m.startsWith('gemini-4-hydrogen'))return 1;
+      if(m.startsWith('gemini-4-carbon'))return 2;
+      if(m.startsWith('gemini-4'))return 3;
+      if(m.startsWith('gemini-3.8'))return 4;
+      if(m.startsWith('gemini-3.7'))return 5;
+      if(m.startsWith('gemini-3.1-pro'))return 6;
+      if(m.startsWith('gemini-3'))return 7;
+      if(m.startsWith('gemini-2.5-pro'))return 8;
+      if(m.startsWith('gemini-2.5'))return 9;
+      return 20;
+     };
+     const models=(data.models||[])
+      .filter(m=>Array.isArray(m.supportedGenerationMethods)&&m.supportedGenerationMethods.includes('generateContent'))
+      .map(m=>String(m.name||'').replace(/^models\//,''))
+      .filter(id=>id&&!/(embedding|imagen|veo|aqa|tts|native-audio|robotics)/i.test(id))
+      .sort((a,b)=>prio(a)-prio(b)||a.localeCompare(b));
+     return json(res,{ok:true,provider:'gemini',models});
+    }
+    const base=(reqProvider==='openai'?'https://api.openai.com/v1':String(reqBaseUrl||'https://api.openai.com/v1')).replace(/\/+$/,'');
+    const r=await fetch(`${base}/models`,{
      headers:{Authorization:'Bearer '+apiKey},
      signal:AbortSignal.timeout(8000)
     });
     if(!r.ok){
      const errData=await r.json().catch(()=>({}));
-     return json(res,{ok:false,error:errData.error?.message||`Ошибка OpenAI (${r.status})`,models:[]});
+     return json(res,{ok:false,error:errData.error?.message||`Ошибка провайдера (${r.status})`,models:[]});
     }
     const data=await r.json();
-    const exclude=/(whisper|tts|transcribe|embedding|moderation|dall-e|babbage|davinci|realtime|audio|clip)/i;
+    const exclude=/(whisper|tts|transcribe|embedding|moderation|dall-e|babbage|davinci|realtime|audio|clip|guard|safeguard)/i;
     const prio=m=>{
-     if(m.startsWith('gpt-6.1-terra'))return 1;
-     if(m.startsWith('gpt-6-luna'))return 2;
-     if(m.startsWith('gpt-6.1-sol'))return 3;
-     if(m==='gpt-4o')return 4;
-     if(m==='gpt-4o-mini')return 5;
-     if(m.startsWith('o3'))return 6;
-     if(m.startsWith('o1'))return 7;
-     if(m.startsWith('gpt-5'))return 8;
-     if(m.startsWith('gpt-4.1'))return 9;
-     if(m.startsWith('gpt-4'))return 10;
+     if(m.startsWith('gpt-6.2-sol'))return 1;
+     if(m.startsWith('gpt-6.2-astra'))return 2;
+     if(m.startsWith('gpt-6.2'))return 3;
+     if(m.startsWith('gpt-6.1-terra'))return 4;
+     if(m.startsWith('gpt-6-luna'))return 5;
+     if(m.startsWith('gpt-6.1-sol'))return 6;
+     if(m==='gpt-4o')return 7;
+     if(m==='gpt-4o-mini')return 8;
+     if(m.startsWith('o3'))return 9;
+     if(m.startsWith('o1'))return 10;
+     if(m.startsWith('gpt-5.6'))return 11;
+     if(m.startsWith('gpt-5'))return 12;
+     if(m.startsWith('gpt-4.1'))return 13;
+     if(m.startsWith('gpt-4'))return 14;
+     if(m.includes('gpt-oss-120b'))return 15;
+     if(m.includes('qwen3.8')||m.includes('llama-3.3-70b'))return 16;
      return 20;
     };
     const models=(data.data||[])
      .map(m=>m.id)
-     .filter(id=>!exclude.test(id))
+     .filter(id=>id&&!exclude.test(id))
      .sort((a,b)=>{
       const pa=prio(a),pb=prio(b);
       if(pa!==pb)return pa-pb;
       return a.localeCompare(b);
      });
-    return json(res,{ok:true,models});
+    return json(res,{ok:true,provider:reqProvider,models});
    }catch(err){
-    return json(res,{ok:false,error:err.message||'Не удалось связаться с OpenAI',models:[]});
+    return json(res,{ok:false,error:err.message||'Не удалось связаться с провайдером',models:[]});
    }
   }
   if(req.method!=='POST')return json(res,{error:'Метод не поддерживается'},405);
@@ -678,7 +858,7 @@ const serverHandler=async(req,res)=>{
    if(next.ttsProvider==='openai'&&(next.ttsModel==='gpt-4o-mini-tts'||!next.ttsModel))next.ttsModel='tts-1';
    if(!['default','fast'].includes(next.serviceTier))throw Error('Неизвестный режим скорости OpenAI');
    if(!['cascade','live'].includes(next.voicePipeline)||!['openai','horde'].includes(next.imageProvider)||!['low','medium','high'].includes(next.imageQuality))throw Error('Неизвестный режим голоса или изображений');
-   if(next.summaryModel&&!['gpt-6-luna','gpt-4.1-mini','gpt-5.4-mini'].includes(next.summaryModel))throw Error('Неизвестная модель сводок');
+   if(next.summaryModel&&!['gpt-6-luna','gpt-6.2-sol','gpt-5.6-sol','gpt-4.1-mini','gpt-5.4-mini','gemini-4-carbon','gemini-3.8-flash','gemini-2.5-flash'].includes(next.summaryModel))throw Error('Неизвестная модель сводок');
    if(!['low','medium','high','xhigh','max'].includes(next.reasoningEffort))throw Error('Неизвестный уровень рассуждений');
    if(next.sessionZeroBoost&&!['on','off'].includes(next.sessionZeroBoost))throw Error('Неизвестный режим умного буста');
    if(next.vision&&!['on','off'].includes(next.vision))throw Error('Неизвестный режим зрения');
@@ -978,9 +1158,24 @@ updateReactionClock(c,b);}
     if(b.passReaction&&!c.reaction)throw Error('Сейчас нет паузы для реакции');
     if(b.rollId&&b.rollId!==c.pending?.id)throw Error('Этот запрос броска уже завершён');
     if(c.pending&&b.raw===undefined)throw Error('Сначала внесите ожидаемый бросок d20');
-    checkpoint(c);let roll=null,localReply=null;
-    if(b.raw!==undefined){roll=resolveRoll(c,b.raw);c.journal.push({id:randomUUID(),role:'system',text:'VERIFIED_ROLL '+JSON.stringify(roll),at:new Date().toISOString()});}
-    else {const text=String(b.text||'').trim();if(!text)throw Error('Опишите действие');if(text.length>6000)throw Error('Слишком длинное действие');const hero=c.characters.find(x=>x.id===b.characterId);const speaker=hero?.name||(c.sessionZero&&!c.sessionZero.complete?'Игроки':null);if(!speaker)throw Error('Выберите действующего персонажа');const isInterrupted=Boolean(b.interrupted&&c.reaction&&!b.passReaction);const event={id:randomUUID(),role:'user',text:`${speaker}${isInterrupted?' (ПЕРЕБИВАЕТ МАСТЕРА)':''}: ${text}`,at:new Date().toISOString()};c.journal.push(event);
+    checkpoint(c);let roll=null,localReply=null,whisperHero=null,isWhisper=false;
+    if(b.raw!==undefined){
+     isWhisper=Boolean(c.pending?.isWhisper);
+     whisperHero=c.pending?.characterId?c.characters.find(x=>x.id===c.pending.characterId):null;
+     roll=resolveRoll(c,b.raw);
+     c.journal.push({id:randomUUID(),role:'system',text:'VERIFIED_ROLL '+JSON.stringify(roll),...(isWhisper?{isWhisper:true,characterId:whisperHero?.id,characterName:whisperHero?.name}:{}),at:new Date().toISOString()});
+    }
+    else {
+     const text=String(b.text||'').trim();if(!text)throw Error('Опишите действие');if(text.length>6000)throw Error('Слишком длинное действие');
+     const hero=c.characters.find(x=>x.id===b.characterId);
+     const speaker=hero?.name||(c.sessionZero&&!c.sessionZero.complete?'Игроки':null);
+     if(!speaker)throw Error('Выберите действующего персонажа');
+     isWhisper=Boolean(b.isWhisper&&hero);
+     whisperHero=isWhisper?hero:null;
+     const isInterrupted=Boolean(b.interrupted&&c.reaction&&!b.passReaction);
+     const whisperPrefix=isWhisper?'🤫 [ШЁПОТ] ':'';
+     const event={id:randomUUID(),role:'user',text:`${whisperPrefix}${speaker}${isInterrupted?' (ПЕРЕБИВАЕТ МАСТЕРА)':''}: ${text}`,...(isWhisper?{isWhisper:true,characterId:hero.id,characterName:hero.name}:{}),at:new Date().toISOString()};
+     c.journal.push(event);
      if(hero){
       localReply=localCommand(c,text,hero.id,event.id);
       if(!localReply&&/^(?:я\s+)?(?:обещаю|клянусь)(?:\s|$)/iu.test(playerSpeech(c,text,hero.id)))remember(c,{kind:'promise',text:playerSpeech(c,text,hero.id),actorId:hero.id},event.id);
@@ -988,8 +1183,15 @@ updateReactionClock(c,b);}
     }
     if(config.provider!=='demo')await keysReady;
     const prepareFirst=text=>{const first=narrationParts(text)[0];if(first)audioStreams.prepare(first,audioScope(first));};
-    const speechCallback=b.voiceDelivery&&(config.ttsProvider==='openai'||config.ttsProvider==='edge'||config.ttsProvider==='elevenlabs')?prepareFirst:undefined;
-    const reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,b,roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback);if(b.voiceDelivery)stageReply(c,reply);else acceptReply(c,reply);
+    const voiceDelivery=Boolean(b.voiceDelivery)&&!isWhisper;
+    const speechCallback=voiceDelivery&&(config.ttsProvider==='openai'||config.ttsProvider==='edge'||config.ttsProvider==='elevenlabs')?prepareFirst:undefined;
+    const reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,b,roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback);
+    if(isWhisper&&reply?.narration&&!/^🤫 \[Шёпотом /.test(reply.narration)){
+     reply.narration=`🤫 [Шёпотом для ${whisperHero?.name||'героя'}]: `+reply.narration;
+    }
+    if(voiceDelivery)stageReply(c,reply);else acceptReply(c,reply);
+    if(isWhisper&&c.journal.at(-1)?.role==='assistant')Object.assign(c.journal.at(-1),{isWhisper:true,characterId:whisperHero?.id,characterName:whisperHero?.name});
+    if(isWhisper&&c.pending)Object.assign(c.pending,{isWhisper:true,characterId:whisperHero?.id||c.pending.characterId});
    } else return json(res,{error:'Неизвестный маршрут'},404);
    if(url.pathname==='/api/turn'){const latest=campaigns.find(x=>x.id===c.id);if(latest?.summary&&(!c.summary||latest.summary.count>c.summary.count)&&summaryValid({...c,summary:latest.summary}))c.summary=latest.summary;}
    if(requestId)c.receipts=[...(c.receipts||[]),{id:requestId,fingerprint}].slice(-100);await commitCampaign(c);

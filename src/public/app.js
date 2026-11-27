@@ -7,6 +7,9 @@ import {SpeechPrefetch} from '/speech-prefetch.mjs';
 import {ambientEngine} from '/ambient-sound.mjs';
 import {playSfx, toggleSfx, isSfxEnabled} from '/sfx.mjs';
 import {translations, getLanguage, setLanguage, t, initLanguage, applyTranslations} from '/i18n.mjs';
+import {renderTabletopBoard, isWorldMap} from '/board.mjs';
+import {renderMemoryGraphView} from '/graph-view.mjs';
+let whisperMode=false, activeMapId=null, memoryGraphCache={key:'',graph:null};
 let activeSpeechRequest=null;
 let deliveryPlaying=false,refreshJob=null;
 let mapWindowFloating = localStorage.getItem('skazitel-map-floating') !== '0';
@@ -67,8 +70,8 @@ function render(){
  $('entryCount').textContent=`${c.journalTotal??c.journal.length} ${t('eventsCount')}`;
 
  $('journal').innerHTML=c.journal.map((x,i)=>{if(x.role==='user'&&x.text==='Игрок подтвердил операцию с листом, памятью или вещами.')return '';let text=x.text;const verified=x.role==='system'&&text.startsWith('VERIFIED_ROLL ');if(verified){try{const r=JSON.parse(text.slice(14));text=`${r.character} · ${r.kind==='save'?'Спасбросок · ':r.kind==='death'?'От смерти · ':''}${skills[r.skill]}: d20 ${r.dice?.length===2?'['+r.dice.join(', ')+'] → ':''}${r.raw} ${r.bonus>=0?'+':'−'} ${Math.abs(r.bonus)} = ${r.total} / Сл ${r.dc} · ${r.success?'Успех':'Провал'}`;}catch{}}
- if(x.role==='system'&&!verified)return `<details class="compact-event"><summary>◇ ${esc(text.split('\n')[0].slice(0,140))}</summary><p>${esc(text)}</p></details>`;
-  return `<article class="entry ${esc(x.role)}${x.isWhisper?' is-whisper':''}"><div class="entry-label"><span>${x.isWhisper?'<span class="whisper-badge">🤫 ШЁПОТ</span>':''}${x.role==='assistant'?'✦ СКАЗИТЕЛЬ':x.role==='user'?'ДЕЙСТВИЕ ГЕРОЯ':'◇ ИГРОВОЕ СОБЫТИЕ'}</span><time>${new Date(x.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</time></div><p>${esc(text)}${c.delivery?.entryId===x.id?`<span class="narrating">${text?' ':''}${esc(c.delivery.displayText||c.delivery.text?.replace(/^\[[^\]]+\]\s*/,'')||'')}</span>`:''}</p>${x.role==='assistant'?`<button class="replay" data-replay="${i}">▷ Озвучить</button>`:''}${x.automaticChanges?.length?`<details class="automatic-changes"><summary>✓ Записано мастером · ${x.automaticChanges.length}</summary>${x.automaticChanges.map(t=>`<p>${esc(t)}</p>`).join('')}</details>`:''}${x.tacticalHints?.length?`<div class="tactical-hints">${x.tacticalHints.map(h=>`<p>✦ ${esc(h.text)}</p>`).join('')}</div>`:''}${x.illustrationSuggestion?`<div class="image-suggestion"><span>✧ ${esc(x.illustrationSuggestion.reason)}</span><button class="quiet" data-suggest-image="${x.id}">Предлагаю иллюстрацию ↗</button></div>`:''}</article>`;}).slice(-50).join('');
+ if(x.role==='system'&&!verified)return `<details class="compact-event" data-entry-id="${esc(x.id)}"><summary>◇ ${esc(text.split('\n')[0].slice(0,140))}</summary><p>${esc(text)}</p></details>`;
+  return `<article data-entry-id="${esc(x.id)}" class="entry ${esc(x.role)}${x.isWhisper?' is-whisper':''}"><div class="entry-label"><span>${x.isWhisper?'<span class="whisper-badge">🤫 ШЁПОТ</span>':''}${x.role==='assistant'?'✦ СКАЗИТЕЛЬ':x.role==='user'?'ДЕЙСТВИЕ ГЕРОЯ':'◇ ИГРОВОЕ СОБЫТИЕ'}</span><time>${new Date(x.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})}</time></div><p>${esc(text)}${c.delivery?.entryId===x.id?`<span class="narrating">${text?' ':''}${esc(c.delivery.displayText||c.delivery.text?.replace(/^\[[^\]]+\]\s*/,'')||'')}</span>`:''}</p>${x.role==='assistant'?`<button class="replay" data-replay="${i}">▷ Озвучить</button>`:''}${x.automaticChanges?.length?`<details class="automatic-changes"><summary>✓ Записано мастером · ${x.automaticChanges.length}</summary>${x.automaticChanges.map(t=>`<p>${esc(t)}</p>`).join('')}</details>`:''}${x.tacticalHints?.length?`<div class="tactical-hints">${x.tacticalHints.map(h=>`<p>✦ ${esc(h.text)}</p>`).join('')}</div>`:''}${x.illustrationSuggestion?`<div class="image-suggestion"><span>✧ ${esc(x.illustrationSuggestion.reason)}</span><button class="quiet" data-suggest-image="${x.id}">Предлагаю иллюстрацию ↗</button></div>`:''}</article>`;}).join('');
  const pw=$('partyWallet');if(pw)pw.textContent=money(c.wallet?.group||0);
  const charsEl=$('characters');if(charsEl)charsEl.innerHTML=c.characters.map(renderHero).join('');
  if(lastVisibleHeroId!==selectedId){const card=document.querySelector('.hero.selected'),party=card?.closest('.party');if(card&&party){const r=card.getBoundingClientRect(),p=party.getBoundingClientRect();if(r.top<p.top)party.scrollTop+=r.top-p.top;else if(r.bottom>p.bottom)party.scrollTop+=r.bottom-p.bottom;}lastVisibleHeroId=selectedId;}
@@ -76,7 +79,7 @@ function render(){
  $('sessionZeroGuide').hidden=!c.sessionZero||c.sessionZero.complete;
  const boostNotice=$('sessionZeroBoostNotice');
  if(boostNotice){
-  const boostActive=c.sessionZero&&!c.sessionZero.complete&&state.config.provider==='openai'&&/^gpt-6(?:[.-]|$)/.test(state.config.model)&&state.config.sessionZeroBoost!=='off';
+  const boostActive=c.sessionZero&&!c.sessionZero.complete&&['openai','gemini'].includes(state.config.provider)&&/^(?:gpt-[56]|o[13]|gemini-(?:2\.5|3|4))/.test(state.config.model)&&state.config.sessionZeroBoost!=='off';
   boostNotice.innerHTML=boostActive?'<br><strong style="color:var(--accent-glow,#79c0ff);">🧠 Включён умный буст рассуждений:</strong> Мастер глубоко продумывает сюжет, фракции, NPC и героев (high reasoning).':'';
  }
  $('partyHints').hidden=true;$('speaker').hidden=!!c.sessionZero&&!c.sessionZero.complete;$('editHeroes').disabled=busy||!c.characters.length;
@@ -88,9 +91,10 @@ function render(){
  $('passReaction').disabled=busy;$('reactNow').disabled=busy;
  if(!busy&&!recording)$('status').textContent=c.reaction?(getLanguage()==='en'?'Scene paused — awaiting player decisions':'Сцена на паузе — ждём решения игроков'):interruptionActive?(getLanguage()==='en'?'Dungeon Master interrupted — your turn':'Мастер прерван — ваша реплика'):state.config.listeningMode==='continuous'?(ambientMic.active?(getLanguage()==='en'?'Dungeon Master is listening':'Мастер слушает игроков'):(getLanguage()==='en'?'Turn on microphone for continuous listening':'Включите микрофон для постоянного прослушивания')):(getLanguage()==='en'?'Dungeon Master is listening on tap':'Мастер слушает по кнопке');
  $('send').disabled=busy||!!c.pending||!!c.proposals.length;$('message').disabled=!!c.pending||!!c.proposals.length;$('mic').disabled=busy;
+ renderCampaignResume(c);
  renderCombatTracker();
  renderTacticalHud();
- const mapCount=c.maps?.length||0,mapTokensCount=(c.maps||[]).reduce((acc,m)=>acc+(m.tokens?.length||0),0),currentMapHash=`${mapCount}:${mapTokensCount}`;
+ const mapCount=c.maps?.length||0,currentMapHash=(c.maps||[]).map(m=>`${m.id}:${(m.tokens||[]).map(t=>`${t.id}@${t.x},${t.y}`).join(';')}:${m.terrain?.length||0}:${m.fogOfWar?'1':'0'}`).join('|');
  if(lastKnownMapHash&&lastKnownMapHash!==currentMapHash&&mapCount>0){
   if(!tacticalHudOpen){toggleTacticalHud(true);switchHudTab('map');}
   const statusEl=$('hudStatus');
@@ -198,7 +202,7 @@ async function turn(data,{keepDraft=false}={}){
  try{
   const turnStarted=performance.now();const sendingInterrupted=interruptionActive;interruptionActive=false;
   if(state?.config?.vision!=='off'&&visionStream)captureVisionFrame().catch(()=>{});
-  state=await api('turn',{id:activeId,characterId:selectedId,interrupted:sendingInterrupted,rollId:current()?.pending?.id,visionObservation:state?.config?.vision!=='off'?latestVisionObservation:undefined,voiceDelivery:!liveDelegating&&!liveVoice.active&&$('autoVoice').checked&&state.config.ttsProvider!=='off',...data});
+  state=await api('turn',{id:activeId,characterId:selectedId,isWhisper:whisperMode&&data.raw===undefined&&!data.passReaction,interrupted:sendingInterrupted,rollId:current()?.pending?.id,visionObservation:state?.config?.vision!=='off'?latestVisionObservation:undefined,voiceDelivery:!liveDelegating&&!liveVoice.active&&$('autoVoice').checked&&state.config.ttsProvider!=='off'&&!whisperMode,...data});
   if(voiceLatency)voiceLatency.turnMs=performance.now()-turnStarted;
   const interruptedDuringReply=speechVersion!==voiceAtStart;interruptionActive=interruptedDuringReply;if(!keepDraft)$('message').value='';render();$('mic').focus({preventScroll:true});
   if(current()?.delivery){if(interruptedDuringReply)await cancelDelivery();else shouldPlay=true;}
@@ -228,49 +232,61 @@ $('seed').onclick=$('welcomeSeed').onclick=()=>created('create',{seed:true});
 $('campaignForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);$('campaignDialog').close();await created('create',{name:f.get('name'),edition:f.get('edition'),persona:f.get('persona')||'realist_dreamer',setting:f.get('setting'),source:f.get('source'),scenario:f.get('scenario'),characters:readHeroes($('heroForms'))});};
 $('addHero').onclick=()=>{if($('heroForms').children.length>=6)return toast('В форме демо максимум 6 героев.');$('heroForms').insertAdjacentHTML('beforeend',heroFields());};
 $('sourceFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>200000)return toast('Файл должен быть не больше 200 КБ.');$('campaignForm').elements.source.value=await f.text();};
-let openAIModelsCache=null;
-async function loadOpenAIModels(force=false){
- const sel=$('openaiModelSelect'),refreshBtn=$('refreshOpenAIModels'),statusEl=$('modelSelectStatus');
- if(!sel)return;
- if(openAIModelsCache&&!force){
-  renderOpenAIModelOptions(openAIModelsCache);
+const PROVIDER_RECOMMENDED={
+ openai:['gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-terra','gpt-6-luna','gpt-6.1-sol','gpt-5.6-terra','gpt-5.6-sol','gpt-4o','gpt-4o-mini','o3','o3-mini','gpt-5.4-mini'],
+ gemini:['gemini-4-hydrogen','gemini-4-carbon','gemini-4-argon','gemini-3.8-flash','gemini-3.7-flash','gemini-3.1-pro','gemini-2.5-pro','gemini-2.5-flash'],
+ compatible:['openai/gpt-oss-120b','openai/gpt-oss-20b','qwen/qwen3.8-27b','llama-3.3-70b-versatile','google/gemma-4-31b-it:free']
+};
+let providerModelsCache={};
+async function loadOpenAIModels(force=false,explicitProvider=null){
+ const f=$('settingsForm'),sel=$('openaiModelSelect'),refreshBtn=$('refreshOpenAIModels'),statusEl=$('modelSelectStatus');
+ if(!sel||!f)return;
+ const provider=explicitProvider||f.elements.provider.value;
+ if(!['openai','gemini','compatible'].includes(provider)){updateModelFieldVisibility();return;}
+ const baseUrl=f.elements.baseUrl?.value||'';
+ const cacheKey=provider+':'+baseUrl;
+ if(providerModelsCache[cacheKey]&&!force){
+  renderOpenAIModelOptions(providerModelsCache[cacheKey],provider);
   return;
  }
  if(refreshBtn){refreshBtn.disabled=true;refreshBtn.textContent='…';}
- if(statusEl){statusEl.hidden=false;statusEl.textContent='Загрузка списка моделей по вашему API-ключу…';}
+ if(statusEl){statusEl.hidden=false;statusEl.textContent=`Загрузка моделей ${provider.toUpperCase()} по вашему API-ключу…`;}
  try{
-  const r=await fetch('/api/openai/models',{headers:{'x-app-token':token}});
+  const r=await fetch(`/api/models?provider=${encodeURIComponent(provider)}&baseUrl=${encodeURIComponent(baseUrl)}`,{headers:{'x-app-token':token}});
   const data=await r.json();
   if(!r.ok||!data.ok)throw Error(data.error||'Не удалось загрузить модели');
-  openAIModelsCache=data.models||[];
-  renderOpenAIModelOptions(openAIModelsCache);
-  if(statusEl)statusEl.textContent=`Доступно моделей по вашему ключу: ${openAIModelsCache.length}`;
+  providerModelsCache[cacheKey]=data.models||[];
+  renderOpenAIModelOptions(providerModelsCache[cacheKey],provider);
+  if(statusEl)statusEl.textContent=`Доступно моделей ${provider.toUpperCase()}: ${providerModelsCache[cacheKey].length}`;
  }catch(err){
-  renderOpenAIModelOptions(['gpt-6-luna','gpt-4o','gpt-4o-mini','o3','o3-mini','o1','o1-mini','gpt-5-preview']);
-  if(statusEl)statusEl.textContent=`Не удалось обновить список с сервера (${err.message}). Выберите из базовых или введите вручную.`;
+  renderOpenAIModelOptions(PROVIDER_RECOMMENDED[provider]||[],provider);
+  if(statusEl)statusEl.textContent=`Базовый список ${provider.toUpperCase()} (${err.message}). Можно выбрать из актуальных или ввести вручную.`;
  }finally{
   if(refreshBtn){refreshBtn.disabled=false;refreshBtn.textContent='↻';}
  }
 }
-function renderOpenAIModelOptions(models){
+function renderOpenAIModelOptions(models,providerOverride=null){
  const sel=$('openaiModelSelect'),f=$('settingsForm');
  if(!sel||!f)return;
- const currentVal=f.elements.model?.value||'gpt-6.1-terra';
- const recommended=['gpt-6.1-terra','gpt-6-luna','gpt-6.1-sol','gpt-4o','gpt-4o-mini','o3','o3-mini','o1','o1-mini','gpt-5-preview','gpt-5.4-mini'];
+ const provider=providerOverride||f.elements.provider.value;
+ const recommended=PROVIDER_RECOMMENDED[provider]||[];
+ const currentVal=f.elements.model?.value||recommended[0]||'';
  const recSet=new Set(recommended);
  const recAvailable=[],otherAvailable=[];
  for(const id of models){
   if(recSet.has(id))recAvailable.push(id);
   else otherAvailable.push(id);
  }
+ for(const id of recommended){
+  if(!recAvailable.includes(id))recAvailable.push(id);
+ }
  recAvailable.sort((a,b)=>recommended.indexOf(a)-recommended.indexOf(b));
- if(!recAvailable.includes('gpt-6-luna'))recAvailable.unshift('gpt-6-luna');
  otherAvailable.sort();
  let html='';
  if(recAvailable.length){
-  html+='<optgroup label="Рекомендуемые модели">';
+  html+=`<optgroup label="Актуальные модели ${esc(provider.toUpperCase())}">`;
   for(const id of recAvailable){
-   const label=id==='gpt-6-luna'?'✦ gpt-6-luna (Основная для Сказителя)':id;
+   const label=id==='gpt-6-luna'?'✦ gpt-6-luna (Быстрая · кэш)':id==='gpt-6.2-sol'?'✦ gpt-6.2-sol (Рекомендуемая · флагман)':id==='gemini-4-carbon'?'✦ gemini-4-carbon (Быстрая новейшая)':id==='gemini-4-hydrogen'?'✦ gemini-4-hydrogen (Флагман Google)':id==='openai/gpt-oss-120b'?'✦ openai/gpt-oss-120b (Groq)':id;
    html+=`<option value="${esc(id)}">${esc(label)}</option>`;
   }
   html+='</optgroup>';
@@ -292,8 +308,8 @@ function renderOpenAIModelOptions(models){
 function updateModelFieldVisibility(){
  const f=$('settingsForm'),sel=$('openaiModelSelect'),refreshBtn=$('refreshOpenAIModels'),input=f?.elements?.model;
  if(!f||!input)return;
- const isOpenAI=f.elements.provider.value==='openai';
- if(!isOpenAI){
+ const supported=['openai','gemini','compatible'].includes(f.elements.provider.value);
+ if(!supported){
   if(sel)sel.hidden=true;
   if(refreshBtn)refreshBtn.style.display='none';
   if($('modelSelectStatus'))$('modelSelectStatus').hidden=true;
@@ -316,9 +332,11 @@ function updateModelFieldVisibility(){
 function voiceControls(){
  const f=$('settingsForm'),live=f.elements.voicePipeline.value==='live',text=f.elements.provider.value,stt=f.elements.sttProvider.value,tts=f.elements.ttsProvider.value;
  let sharedGroq=false;try{sharedGroq=text==='compatible'&&new URL(f.elements.baseUrl.value).hostname==='api.groq.com';}catch{}
+ const modelId=f.elements.model.value||'';
+ const supportsReasoning=(text==='openai'&&/^(?:gpt-[56]|o[134])/.test(modelId))||(text==='gemini'&&/^gemini-(?:2\.5|3|4)/.test(modelId));
  const show=(name,used)=>{const field=f.elements[name];field.disabled=!used;field.closest('label').hidden=!used;};
  show('serviceTier',text==='openai');show('liveModel',live);$('liveNote').hidden=!live;show('imageModel',f.elements.imageProvider.value==='openai');show('imageQuality',f.elements.imageProvider.value==='openai');show('sttProvider',!live);show('sttModel',!live);show('ttsProvider',!live);
- show('model',text!=='demo');show('baseUrl',text==='compatible');show('reasoningEffort',text==='openai'&&/^gpt-6(?:[.-]|$)/.test(f.elements.model.value));show('sessionZeroBoost',text==='openai'&&/^gpt-6(?:[.-]|$)/.test(f.elements.model.value));$('openaiCacheNote').hidden=text!=='openai';
+ show('model',text!=='demo');show('baseUrl',text==='compatible');show('reasoningEffort',supportsReasoning);show('sessionZeroBoost',text==='openai'||text==='gemini');$('openaiCacheNote').hidden=text!=='openai';
  updateModelFieldVisibility();
  for(const name of ['openai','gemini','compatible','groq','elevenlabs']){
   const used=({openai:text==='openai'||stt==='openai'||tts==='openai',gemini:text==='gemini'||stt==='gemini',compatible:text==='compatible'&&!sharedGroq||f.elements.reserveProvider.value==='openrouter',groq:sharedGroq||stt==='groq',elevenlabs:tts==='elevenlabs'})[name];
@@ -377,7 +395,7 @@ $('keyPools').onclick=e=>{
  renumberPool(section);
 };
 $('keyPools').oninput=e=>{const row=e.target.closest('.key-row');if(row)row.querySelector('.key-save-state').textContent=e.target.value.trim()?'Изменён · сохранится после нажатия «Сохранить настройки»':row.dataset.saved==='true'?'✓ Сохранённый ключ остаётся без изменений':'Новый · ещё не сохранён';};
-$('settings').onclick=async()=>{stopListening();pauseReactionClock();try{state=await api('state');}catch{}const f=$('settingsForm');for(const[k,v]of Object.entries(state.config))if(f.elements[k])f.elements[k].value=v;if(f.elements.ttsModel&&(f.elements.ttsModel.value==='gpt-4o-mini-tts'||!f.elements.ttsModel.value))f.elements.ttsModel.value='tts-1';if(f.elements.elevenVoice){const match=[...f.elements.elevenVoice.options].find(o=>o.value===state.config.elevenVoice);if(match){f.elements.elevenVoice.value=match.value;if($('elevenCustomVoiceLabel'))$('elevenCustomVoiceLabel').hidden=true;}else if(state.config.elevenVoice){f.elements.elevenVoice.value='__custom__';if(f.elements.elevenCustomVoice)f.elements.elevenCustomVoice.value=state.config.elevenVoice;if($('elevenCustomVoiceLabel'))$('elevenCustomVoiceLabel').hidden=false;}}keyFields();if(f.elements.provider.value==='openai')loadOpenAIModels();$('settingsDialog').showModal();};
+$('settings').onclick=async()=>{stopListening();pauseReactionClock();try{state=await api('state');}catch{}const f=$('settingsForm');for(const[k,v]of Object.entries(state.config))if(f.elements[k])f.elements[k].value=v;if(f.elements.ttsModel&&(f.elements.ttsModel.value==='gpt-4o-mini-tts'||!f.elements.ttsModel.value))f.elements.ttsModel.value='tts-1';if(f.elements.elevenVoice){const match=[...f.elements.elevenVoice.options].find(o=>o.value===state.config.elevenVoice);if(match){f.elements.elevenVoice.value=match.value;if($('elevenCustomVoiceLabel'))$('elevenCustomVoiceLabel').hidden=true;}else if(state.config.elevenVoice){f.elements.elevenVoice.value='__custom__';if(f.elements.elevenCustomVoice)f.elements.elevenCustomVoice.value=state.config.elevenVoice;if($('elevenCustomVoiceLabel'))$('elevenCustomVoiceLabel').hidden=false;}}keyFields();if(['openai','gemini','compatible'].includes(f.elements.provider.value))loadOpenAIModels(false,f.elements.provider.value);$('settingsDialog').showModal();};
 $('settingsForm').elements.voicePipeline.onchange=voiceControls;
 $('settingsForm').elements.imageProvider.onchange=voiceControls;
 $('settingsForm').elements.ttsProvider.onchange=e=>{const f=$('settingsForm');if(e.target.value==='openai'&&(!f.elements.ttsModel.value||f.elements.ttsModel.value==='gpt-4o-mini-tts'))f.elements.ttsModel.value='tts-1';voiceControls();};
@@ -423,10 +441,10 @@ $('testMultiVoice')?.addEventListener('click',async()=>{
 });
 $('openaiModelSelect').onchange=()=>{const f=$('settingsForm'),sel=$('openaiModelSelect');if(sel.value==='__custom__'){f.elements.model.hidden=false;f.elements.model.required=true;f.elements.model.focus();}else{f.elements.model.hidden=true;f.elements.model.required=false;f.elements.model.value=sel.value;}voiceControls();};
 $('refreshOpenAIModels').onclick=()=>loadOpenAIModels(true);
-$('settingsForm').elements.provider.onchange=e=>{const f=$('settingsForm');const presets={openai:['gpt-6.1-terra','https://api.openai.com/v1'],gemini:['gemini-2.0-flash','https://generativelanguage.googleapis.com'],compatible:['','https://openrouter.ai/api/v1']};if(presets[e.target.value]){[f.elements.model.value,f.elements.baseUrl.value]=presets[e.target.value];}if(e.target.value==='openai'){f.elements.reasoningEffort.value='low';$('keyPools').querySelector('[data-pool="openai"]').open=true;loadOpenAIModels();}voiceControls();};
+$('settingsForm').elements.provider.onchange=e=>{const f=$('settingsForm');const presets={openai:['gpt-6.2-sol','https://api.openai.com/v1'],gemini:['gemini-4-carbon','https://generativelanguage.googleapis.com'],compatible:['openai/gpt-oss-120b','https://api.groq.com/openai/v1']};if(presets[e.target.value]){[f.elements.model.value,f.elements.baseUrl.value]=presets[e.target.value];}if(['openai','gemini','compatible'].includes(e.target.value)){f.elements.reasoningEffort.value='low';const poolEl=$('keyPools').querySelector(`[data-pool="${e.target.value==='compatible'?'groq':e.target.value}"]`);if(poolEl)poolEl.open=true;loadOpenAIModels(false,e.target.value);}voiceControls();};
 $('settingsForm').elements.sttProvider.onchange=e=>{$('settingsForm').elements.sttModel.value=({gemini:'gemini-2.0-flash',groq:'whisper-large-v3-turbo',openai:'gpt-4o-mini-transcribe'})[e.target.value];voiceControls();};
 $('settingsForm').elements.baseUrl.oninput=voiceControls;
-$('settingsForm').elements.model.oninput=()=>{const f=$('settingsForm'),sel=$('openaiModelSelect');if(f.elements.provider.value==='openai'&&sel){const match=[...sel.options].find(o=>o.value===f.elements.model.value);if(match)sel.value=match.value;else sel.value='__custom__';}voiceControls();};
+$('settingsForm').elements.model.oninput=()=>{const f=$('settingsForm'),sel=$('openaiModelSelect');if(['openai','gemini','compatible'].includes(f.elements.provider.value)&&sel){const match=[...sel.options].find(o=>o.value===f.elements.model.value);if(match)sel.value=match.value;else sel.value='__custom__';}voiceControls();};
 $('settingsForm').elements.reserveProvider.onchange=voiceControls;
 $('settingsForm').onsubmit=async e=>{
  e.preventDefault();const data=Object.fromEntries(new FormData(e.target));if(data.ttsModel==='gpt-4o-mini-tts'||!data.ttsModel)data.ttsModel='tts-1';if(data.elevenVoice==='__custom__')data.elevenVoice=data.elevenCustomVoice?.trim()||'JBFqnCBsd6RMkjVDRZzb';data.keyPools={};
@@ -479,7 +497,15 @@ $('campaigns').onclick=async e=>{
  }
  const b=e.target.closest('[data-campaign]');if(b)choose(b.dataset.campaign);
 };
-$('characters').onclick=e=>{const growth=e.target.closest('[data-growth]');if(growth){openProgress(growth.dataset.growth);return;}const bag=e.target.closest('[data-inventory]'),portrait=e.target.closest('[data-portrait]');if(bag){openInventory(bag.dataset.inventory);return;}if(portrait){openIllustrations({kind:'portrait',characterId:portrait.dataset.portrait});return;}const sheet=e.target.closest('[data-sheet]');if(sheet){openSheet(sheet.dataset.sheet);return;}const b=e.target.closest('[data-hero]');if(b&&!busy&&!recording){selectedId=b.dataset.hero;render();}};
+$('whisperToggle')?.addEventListener('click',()=>{
+ whisperMode=!whisperMode;
+ const btn=$('whisperToggle');
+ btn.classList.toggle('active',whisperMode);
+ btn.setAttribute('aria-pressed',String(whisperMode));
+ if($('message'))$('message').placeholder=whisperMode?'🤫 Тайный шёпот Мастеру (не озвучивается и скрыт от телефонов других игроков)…':t('composerPlaceholder');
+ toast(whisperMode?'🤫 Включён режим тайного шёпота Мастеру':'🔊 Обычный открытый режим стола');
+});
+$('characters').onclick=async e=>{const resUse=e.target.closest('[data-use-resource]');if(resUse){await tableActions([{type:'resource.use',characterId:resUse.dataset.charId,resourceId:resUse.dataset.useResource,amount:1}]);return;}const growth=e.target.closest('[data-growth]');if(growth){openProgress(growth.dataset.growth);return;}const bag=e.target.closest('[data-inventory]'),portrait=e.target.closest('[data-portrait]');if(bag){openInventory(bag.dataset.inventory);return;}if(portrait){openIllustrations({kind:'portrait',characterId:portrait.dataset.portrait});return;}const sheet=e.target.closest('[data-sheet]');if(sheet){openSheet(sheet.dataset.sheet);return;}const b=e.target.closest('[data-hero]');if(b&&!busy&&!recording){selectedId=b.dataset.hero;render();}};
 $('characters').onkeydown=e=>{if(e.key==='Enter')e.target.click();};
 $('speaker').onchange=e=>{selectedId=e.target.value;render();};
 $('send').onclick=async()=>{const text=$('message').value;if(current()?.sessionZero&&!current().sessionZero.complete){await turn({text});return;}if(await handleTableSpeech(text))$('message').value='';else await turn({text});};
@@ -808,15 +834,16 @@ setInterval(async()=>{if(!state?.keyStorage?.loading||busy)return;try{const next
 refresh().catch(e=>toast(e.message));
 
 function renderHero(h){
- const low=(h.resources||[]).filter(r=>r.current<r.max).slice(0,3);
+ const res=(h.resources||[]).slice(0,3);
  const portrait=current()?.images?.findLast(i=>i.status==='ready'&&i.kind==='portrait'&&i.characterId===h.id);
- const statuses=[...(h.hp===0?[`От смерти: ✓ ${h.deathSaves?.successes||0} / ✕ ${h.deathSaves?.failures||0}`]:[]),...(h.concentration?[`Концентрация: ${h.concentration}`]:[]),...(h.conditions||[]),...low.map(r=>`${r.name} ${r.current}/${r.max}`)];
+ const statuses=[...(h.hp===0?[`От смерти: ✓ ${h.deathSaves?.successes||0} / ✕ ${h.deathSaves?.failures||0}`]:[]),...(h.conditions||[])];
  const statusText=statuses.join(' · ');
+ const pipsHtml=res.length?`<div class="hero-quick-pips">${res.map(r=>`<button type="button" class="hero-pip-btn" data-char-id="${h.id}" data-use-resource="${r.id}" ${r.current<=0?'disabled':''} title="Потратить 1 × ${esc(r.name)}">${esc(r.name)}: ${r.current}/${r.max}</button>`).join('')}</div>`:'';
  return `<article class="hero ${h.id===selectedId?'selected':''}" aria-label="${esc(h.name)}">
   <button type="button" class="portrait-button" data-portrait="${h.id}" aria-label="Создать или обновить портрет: ${esc(h.name)}" title="Создать или обновить портрет">${portrait?`<img class="hero-portrait" src="/images/${portrait.file}" width="80" height="88" alt="">`:`<span aria-hidden="true">${esc(h.name.slice(0,1))}</span><small>＋ портрет</small>`}</button>
   <div class="hero-overview"><button type="button" data-hero="${h.id}" class="hero-name" aria-label="Выбрать ${esc(h.name)}" aria-pressed="${h.id===selectedId}" title="${esc(h.name)}">${esc(h.name)}<small>${h.className?esc(h.className)+' · ':''}${h.level||1} ур. · КД ${h.ac}</small></button>
    <div class="hp"><span>HP</span><strong>${h.hp}/${h.maxHp}${h.tempHp?' + '+h.tempHp+' врем.':''}</strong></div><progress class="hp-progress" max="${h.maxHp}" value="${h.hp}" aria-label="Здоровье ${esc(h.name)}"></progress>
-   ${!h.sheetVerified?'<span class="hero-unverified" title="Сверьте данные листа героя">Лист не сверен</span>':''}${statusText?`<div class="hero-status" title="${esc(statusText)}">${esc(statusText)}</div>`:''}</div>
+   ${h.concentration?`<div class="hero-conc-pill" title="Активная концентрация: при получении урона срабатывает авто-спасбросок">✦ Конц: ${esc(h.concentration)}</div>`:''}${pipsHtml}${!h.sheetVerified?'<span class="hero-unverified" title="Сверьте данные листа героя">Лист не сверен</span>':''}${statusText?`<div class="hero-status" title="${esc(statusText)}">${esc(statusText)}</div>`:''}</div>
   <div class="hero-actions"><button type="button" data-sheet="${h.id}" aria-label="Лист героя: ${esc(h.name)}">Лист</button><button type="button" class="hero-growth ${h.progression?.pending?'growth-ready':''}" data-growth="${h.id}" aria-label="Развитие и способности: ${esc(h.name)}" title="${h.progression?.pending?`Доступен ${h.progression.pending.targetLevel} уровень`:'Развитие и способности'}">${h.progression?.pending?'✦ Рост':'Рост'}</button><button type="button" class="hero-inventory" data-inventory="${h.id}" aria-label="Инвентарь: ${esc(h.name)}" title="Инвентарь · ${esc(money(current()?.wallet?.[h.id]||0))}">Вещи</button></div>
  </article>`;
 }
@@ -947,11 +974,9 @@ function toggleSidebar(forceState){
 function setMapZoomMode(mode){
  mapZoomMode = mode;
  localStorage.setItem('skazitel-map-zoom', mode);
- document.querySelectorAll('.map-grid-container').forEach(el=>{
-  el.classList.toggle('zoom-fit', mode === 'fit');
- });
  $('mapZoomFit')?.classList.toggle('active', mode === 'fit');
  $('mapZoomToggle')?.classList.toggle('active', mode === '100%');
+ if(tacticalHudOpen && activeHudTab === 'map') renderHudMap();
 }
 
 function toggleHudWide(forceState){
@@ -1152,8 +1177,8 @@ function renderHudMap(){
  if(mapGenerating){
   panel.innerHTML = `<div class="hud-empty-state">
    <span style="display:inline-block;animation:spin 1.5s linear infinite;">⚙️</span>
-   <h3 style="font-family:Georgia,serif;font-size:18px;margin:10px 0 6px;">Нейросеть чертит тактическую схему…</h3>
-   <p>Анализируем местность, расставляем укрытия, врагов и отряд на координатной сетке <strong>без озвучивания</strong>.</p>
+   <h3 style="font-family:Georgia,serif;font-size:18px;margin:10px 0 6px;">Нейросеть чертит игровую доску…</h3>
+   <p>Прокладываем ландшафт, торговые тракты, укрытия и фигурки героев <strong>без озвучивания</strong>.</p>
   </div>`;
   return;
  }
@@ -1161,128 +1186,121 @@ function renderHudMap(){
  if(!maps.length){
   panel.innerHTML = `<div class="hud-empty-state">
    <span>🗺️</span>
-   <h3 style="font-family:Georgia,serif;font-size:18px;margin:0 0 8px;">Тактическая схема не развернута</h3>
-   <p>Нейросеть может составить координатную сетку с укрытиями, врагами и позициями героев по текущей сцене или материалам кампании — <strong>без озвучивания и лишних реплик</strong>.</p>
+   <h3 style="font-family:Georgia,serif;font-size:18px;margin:0 0 8px;">Игровое поле не развернуто</h3>
+   <p>Нейросеть может составить тактическую доску с фигурками или антикварную карту региона с трактами и ориентирами по текущей сцене.</p>
    <div class="hud-map-actions-row">
-    <button type="button" class="hud-quick-btn primary-hud-btn" id="generateMapFromScene">✨ Тактическая сетка сцены</button>
-    <button type="button" class="hud-quick-btn" id="generateWorldMap">🌍 Карта региона / мира</button>
+    <button type="button" class="hud-quick-btn primary-hud-btn" id="generateMapFromScene">⚔️ Тактическая доска сцены</button>
+    <button type="button" class="hud-quick-btn" id="generateWorldMap">📜 Карта региона / мира</button>
     <button type="button" class="hud-quick-btn" id="generateMapCustom">✎ Свой фокус…</button>
    </div>
   </div>`;
   return;
  }
- panel.innerHTML = maps.map(m => {
-  const colLabels = Array.from({length: m.width}, (_, i) => String.fromCharCode(65 + (i % 26)) + (i >= 26 ? Math.floor(i / 26) : ''));
-  const heroTokens = (m.tokens || []).filter(t => t.kind === 'hero');
-  const enemyTokens = (m.tokens || []).filter(t => t.kind === 'enemy');
-  const objectTokens = (m.tokens || []).filter(t => t.kind !== 'hero' && t.kind !== 'enemy');
-  const scaleText = m.feetPerCell >= 5000 ? `1 кл = ${(m.feetPerCell / 5280).toFixed(1)} мили (~1 лига)` : `1 кл = ${m.feetPerCell} фт`;
-  return `<article class="tactical-map-card">
-   <div class="tactical-map-header">
-    <div>
-     <h3 class="tactical-map-title">${esc(m.name)}</h3>
-     <span class="tactical-map-scale">${m.width}×${m.height} · ${scaleText}</span>
-    </div>
-    <div class="tactical-map-btns">
-     <button type="button" class="hud-mini-btn" id="hudAddWorldMap" title="Создать обзорную карту региона">🌍 Карта региона</button>
-     <button type="button" class="hud-mini-btn" data-remap-scene="${m.id}" title="Перечертить сетку под текущую сцену">⟳ Обновить сетку</button>
-     <button type="button" class="hud-mini-btn" id="hudAddNewMap" title="Создать дополнительную схему">＋ Схема</button>
-    </div>
-   </div>
-   ${m.description ? `<p class="tactical-map-desc">${esc(m.description)}</p>` : ''}
-   <div class="tactical-cell-inspect-bar" id="inspectBar_${m.id}">
-    <span>Коснитесь любой клетки сетки, чтобы узнать расстояние и объекты</span>
-    <small>${scaleText}</small>
-   </div>
-   <div class="map-grid-container ${mapZoomMode === 'fit' ? 'zoom-fit' : ''}">
-    <table class="tactical-grid-table">
-     <thead>
-      <tr>
-       <th class="row-header"></th>
-       ${colLabels.map(col => `<th>${col}</th>`).join('')}
-      </tr>
-     </thead>
-     <tbody>
-      ${Array.from({length: m.height}, (_, y) => `<tr>
-       <th class="row-header">${y + 1}</th>
-       ${Array.from({length: m.width}, (_, x) => {
-        const cellTokens = (m.tokens || []).filter(t => t.x === x && t.y === y);
-        const terrainClass = getCellTerrainClass(cellTokens);
-        const tokensJson = esc(JSON.stringify(cellTokens));
-        let isFogShrouded = false;
-        if (m.fogOfWar) {
-          const coordKey = `${x},${y}`;
-          const isRevealed = m.revealedCells && m.revealedCells.includes(coordKey);
-          if (!isRevealed) {
-            const inVision = heroTokens.some(h => Math.max(Math.abs(h.x - x), Math.abs(h.y - y)) <= 6);
-            if (!inVision) isFogShrouded = true;
-          }
-        }
-        const fogClass = isFogShrouded ? ' cell-fog-shrouded' : '';
-        return `<td class="tactical-grid-cell ${terrainClass}${fogClass}" data-coord="${colLabels[x]}${y + 1}" data-x="${x}" data-y="${y}" data-tokens="${tokensJson}">
-         ${cellTokens.map(t => {
-          const kind = t.kind || 'object';
-          const label = t.label || t.id;
-          const initial = label.slice(0, 2);
-          const icon = getTokenIcon(t);
-          return `<span class="token-badge token-${kind}" title="${esc(label)} (${kind}) · ${colLabels[x]}${y + 1}" data-token-id="${esc(t.id)}"><span class="token-ico">${icon}</span><span class="token-txt">${esc(initial)}</span></span>`;
-         }).join('')}
-        </td>`;
-       }).join('')}
-      </tr>`).join('')}
-     </tbody>
-    </table>
-   </div>
-   <div class="token-roster">
-    ${heroTokens.map(t => `<div class="token-roster-item"><span class="token-badge token-hero" style="width:20px;height:20px;font-size:11px;"><span class="token-ico">${getTokenIcon(t)}</span></span><span>${esc(t.label||t.id)}</span><small>${colLabels[t.x]}${t.y+1}</small></div>`).join('')}
-    ${enemyTokens.map(t => `<div class="token-roster-item"><span class="token-badge token-enemy" style="width:20px;height:20px;font-size:11px;"><span class="token-ico">${getTokenIcon(t)}</span></span><span>${esc(t.label||t.id)}</span><small>${colLabels[t.x]}${t.y+1}</small></div>`).join('')}
-    ${objectTokens.map(t => `<div class="token-roster-item"><span class="token-badge token-object" style="width:20px;height:20px;font-size:11px;"><span class="token-ico">${getTokenIcon(t)}</span></span><span>${esc(t.label||t.id)}</span><small>${colLabels[t.x]}${t.y+1}</small></div>`).join('')}
-   </div>
-  </article>`;
+ if(!activeMapId || !maps.some(m => m.id === activeMapId)) activeMapId = maps[maps.length - 1].id;
+ const activeMap = maps.find(m => m.id === activeMapId) || maps[0];
+
+ const mapTabs = maps.map(m => {
+  const icon = isWorldMap(m) ? '📜' : '⚔️';
+  return `<button type="button" class="hud-mini-btn ${m.id === activeMap.id ? 'active' : ''}" data-select-map="${esc(m.id)}">${icon} ${esc(m.name)}</button>`;
  }).join('');
 
- panel.querySelectorAll('.tactical-grid-cell').forEach(cell => {
-  cell.addEventListener('click', () => {
-   const card = cell.closest('.tactical-map-card');
-   if (!card) return;
-   card.querySelectorAll('.tactical-grid-cell.selected-cell').forEach(c => c.classList.remove('selected-cell'));
-   cell.classList.add('selected-cell');
+ panel.innerHTML = `
+  <div class="tactical-map-header" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+   <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${mapTabs}</div>
+   <div class="tactical-map-btns">
+    <button type="button" class="hud-mini-btn" id="hudAddWorldMap" title="Создать обзорную карту региона">🌍 Регион</button>
+    <button type="button" class="hud-mini-btn" data-remap-scene="${esc(activeMap.id)}" title="Перечертить карту под текущую сцену">⟳ Перечертить</button>
+    <button type="button" class="hud-mini-btn" id="hudAddNewMap" title="Создать дополнительную карту">＋ Новая</button>
+   </div>
+  </div>
+  ${activeMap.description ? `<p class="tactical-map-desc" style="margin:0 0 8px;">${esc(activeMap.description)}</p>` : ''}
+  <div id="hudBoardCanvas"></div>
+ `;
 
-   const coord = cell.dataset.coord;
-   const x = parseInt(cell.dataset.x, 10);
-   const y = parseInt(cell.dataset.y, 10);
-   const tokens = cell.dataset.tokens ? JSON.parse(cell.dataset.tokens) : [];
-   const inspectBar = card.querySelector('.tactical-cell-inspect-bar');
-
-   const activeMap = (c.maps || [])[0];
-   const heroTokens = (activeMap?.tokens || []).filter(t => t.kind === 'hero');
-   let distStr = '';
-   if (heroTokens.length > 0) {
-    const hero = heroTokens[0];
-    const dx = Math.abs(x - hero.x), dy = Math.abs(y - hero.y);
-    const cellsDist = Math.max(dx, dy);
-    const feetDist = cellsDist * (activeMap.feetPerCell || 5);
-    distStr = ` · Расстояние от ${esc(hero.label || hero.id)}: <strong>${feetDist} фт</strong> (${cellsDist} кл)`;
-   }
-
-   if (inspectBar) {
-    if (tokens.length > 0) {
-     const tokensDesc = tokens.map(t => `${getTokenIcon(t)} ${esc(t.label || t.id)}`).join(', ');
-     inspectBar.innerHTML = `<span>Клетка <strong>${coord}</strong>: ${tokensDesc}${distStr}</span><small>${scaleText}</small>`;
-    } else {
-     inspectBar.innerHTML = `<span>Клетка <strong>${coord}</strong>: свободное пространство${distStr}</span><small>${scaleText}</small>`;
-    }
-   }
+ panel.querySelectorAll('[data-select-map]').forEach(btn => {
+  btn.addEventListener('click', () => {
+   activeMapId = btn.dataset.selectMap;
+   renderHudMap();
   });
+ });
+
+ const replaceMapInState = updatedMap => {
+  if(!updatedMap) return;
+  const idx = (c.maps || []).findIndex(x => x.id === updatedMap.id);
+  if(idx >= 0) c.maps[idx] = updatedMap;
+  renderHudMap();
+ };
+
+ renderTabletopBoard($('hudBoardCanvas'), {
+  map: activeMap,
+  characters: c.characters || [],
+  initiative: c.initiative || null,
+  interactive: true,
+  zoomFit: mapZoomMode === 'fit',
+  onGenerateMap: () => requestMapGeneration('', 'tactical'),
+  onMoveToken: async (tokenId, x, y, m) => {
+   try {
+    const res = await api('map/move', { id: activeId, mapId: m.id, tokenId, x, y });
+    if(res.map) replaceMapInState(res.map);
+    if(res.move?.distFeet !== undefined) {
+     toast(`${res.move.token?.label || 'Фигурка'} перемещена (${isWorldMap(m) ? Math.round(res.move.distCells * (m.scaleMiles || 5)) + ' миль' : res.move.distFeet + ' фт'})`);
+    }
+   } catch(err) { toast(err.message); }
+  },
+  onToggleFogCell: async (x, y, revealed, m) => {
+   try {
+    const res = await api('map/fog', { id: activeId, mapId: m.id, cell: { x, y }, revealed });
+    if(res.map) replaceMapInState(res.map);
+   } catch(err) { toast(err.message); }
+  },
+  onPaintTerrain: async (x, y, type, m) => {
+   try {
+    const res = await api('map/token', { id: activeId, mapId: m.id, action: 'terrain', terrainCell: { x, y, type } });
+    if(res.map) replaceMapInState(res.map);
+   } catch(err) { toast(err.message); }
+  },
+  onUpsertToken: async (tok, m) => {
+   try {
+    const res = await api('map/token', { id: activeId, mapId: m.id, action: 'upsert', token: tok });
+    if(res.map) replaceMapInState(res.map);
+   } catch(err) { toast(err.message); }
+  },
+  onRemoveToken: async (tokenId, m) => {
+   try {
+    const res = await api('map/token', { id: activeId, mapId: m.id, action: 'remove', tokenId });
+    if(res.map) replaceMapInState(res.map);
+   } catch(err) { toast(err.message); }
+  }
  });
 
  $('mapZoomFit')?.classList.toggle('active', mapZoomMode === 'fit');
  $('mapZoomToggle')?.classList.toggle('active', mapZoomMode === '100%');
- const activeMap = (c.maps || [])[0];
  if ($('hudFogToggle')) {
   $('hudFogToggle').classList.toggle('active', !!activeMap?.fogOfWar);
   $('hudFogToggle').textContent = activeMap?.fogOfWar ? '🌫️ Туман: ВКЛ' : '🌫️ Туман: ВЫКЛ';
  }
+}
+
+function hydrateMemoryGraph(mount, c) {
+ if(!mount || !c) return;
+ const cacheKey = `${c.id}:${c.journal?.length||0}:${c.memory?.length||0}:${c.dm?.world?.length||0}:${c.characters?.length||0}`;
+ const draw = graph => renderMemoryGraphView(mount, graph, {
+  onJumpSource: srcId => {
+   const el = document.querySelector(`[data-entry-id="${CSS.escape(srcId)}"]`);
+   if(el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+   else toast('Запись найдена в архиве хроники (откройте «Поиск по хронике»).');
+  }
+ });
+ if(memoryGraphCache.key === cacheKey && memoryGraphCache.graph) {
+  draw(memoryGraphCache.graph);
+  return;
+ }
+ api('memory-graph?id=' + encodeURIComponent(c.id))
+  .then(graph => {
+   memoryGraphCache = { key: cacheKey, graph };
+   if(document.body.contains(mount)) draw(graph);
+  })
+  .catch(() => {});
 }
 
 function renderHudDiary(){
@@ -1291,21 +1309,35 @@ function renderHudDiary(){
  if(!panel || !c) return;
  const world = c.dm?.world || [];
  const memory = c.memory || [];
+ const promises = memory.filter(m => ['promise', 'quest', 'fact'].includes(m.kind));
  
  const npcs = world.filter(w => w.kind === 'npc');
  const quests = world.filter(w => w.kind === 'quest');
  const clues = world.filter(w => w.kind === 'clue');
  
- if(!world.length && !memory.length){
+ let html = '<div id="memoryGraphMount"></div>';
+
+ if(!world.length && !memory.length && !c.characters?.length){
   panel.innerHTML = `<div class="hud-empty-state">
    <span>📜</span>
    <h3 style="font-family:Georgia,serif;font-size:18px;margin:0 0 8px;">Дневник приключения чист</h3>
-   <p>По ходу истории мастер автоматически заносит сюда картотеку встреченных NPC, их отношение к отряду, активные задания и зацепки.</p>
+   <p>По ходу истории мастер автоматически заносит сюда граф связей, клятвы героев, NPC и активные задания.</p>
   </div>`;
   return;
  }
 
- let html = '';
+ if(promises.length){
+  html += `<section class="diary-section">
+   <div class="diary-heading"><span>КЛЯТВЫ, ОБЕЩАНИЯ И ФАКТЫ (${promises.length})</span></div>
+   ${promises.map(n => `<article class="diary-card">
+    <div class="diary-card-top">
+     <strong class="diary-card-title">${n.kind === 'promise' ? '📜' : n.kind === 'quest' ? '🎯' : '◇'} ${esc(n.title || noteKinds[n.kind] || 'Запись')}</strong>
+     <span class="quest-progress-tag">${esc(noteStatuses[n.status] || n.status)}</span>
+    </div>
+    <p>${esc(n.text)}</p>
+   </article>`).join('')}
+  </section>`;
+ }
 
  if(c.dm?.location || c.dm?.weather || c.dm?.dateLabel){
   html += `<div class="diary-card" style="border-left:3px solid var(--gold);background:#16231b;">
@@ -1371,6 +1403,7 @@ function renderHudDiary(){
  }
 
  panel.innerHTML = html;
+ hydrateMemoryGraph($('memoryGraphMount'), c);
 }
 
 function renderHudInventory(){
@@ -1699,7 +1732,7 @@ function connectMasterSSE() {
       const data = JSON.parse(e.data);
       if (current() && data.campaignId === activeId) {
         current().initiative = data.initiative;
-        renderCombatTracker();
+        refresh().catch(err => toast(err.message));
         playSfx('turn');
       }
     } catch {}
@@ -1803,6 +1836,35 @@ if (sfxBtn) {
   };
 }
 
+
+// A factual, party-facing return point. Only show records tied to a visible,
+// non-private journal entry; older/unverifiable records stay in the notebook.
+function renderCampaignResume(c) {
+ const el = $('campaignResumeContent'); if (!el) return;
+ const en = getLanguage() === 'en', journal = c.journal || [];
+ const visible = e => e && ['user','assistant'].includes(e.role) && !e.isWhisper && !/^🤫/.test(e.text || '');
+ const sources = new Map([...(c.resumeSources || []), ...journal.filter(visible)].map(e => [e.id, e]));
+ const sourceButton = id => sources.has(id) ? `<button type="button" class="resume-source" data-resume-source="${esc(id)}">${en ? 'View source' : 'Источник'}</button>` : '';
+ const events = journal.filter(e => visible(e) && ['user','assistant'].includes(e.role) && e.text).slice(-3).reverse();
+ const publicWorld = (c.dm?.world || []).filter(w => w.visibility !== 'gm' && sources.has(w.sourceId));
+ const worldById = new Map(publicWorld.map(w => [w.id,w]));
+ const goals = publicWorld.filter(w => w.kind === 'quest' && !['closed','completed','fulfilled','failed'].includes(String(w.state || '').toLowerCase())).slice(-4);
+ const associated = w => (w.links || []).map(id => worldById.get(id)).filter(Boolean).map(x => x.name);
+ const notes = (c.memory || []).filter(n => ['quest','promise'].includes(n.kind) && ['active','overdue'].includes(n.status) && sources.has(n.sourceId)).slice(-4);
+ const deadline = n => n.deadlineMinutes != null ? ` · ${en ? 'Deadline, game minute' : 'Срок, игровая минута'} ${Number(n.deadlineMinutes)}` : '';
+ const scene = [c.dm?.location, c.dm?.dateLabel, c.dm?.weather].filter(Boolean).map(esc).join(' · ');
+ const combatants = c.initiative?.combatants || c.initiative?.order || [];
+ const actor = c.initiative?.active ? combatants[c.initiative.turnIndex || 0] : null;
+ el.innerHTML = `<div class="resume-grid"><section><h3>${en ? 'Current scene' : 'Текущая сцена'}</h3><p>${scene || (en ? 'The location has not been recorded yet.' : 'Место ещё не записано.')}</p>${actor ? `<p>${en ? 'Combat turn' : 'Ход в бою'}: <strong>${esc(actor.name)}</strong></p>` : ''}${c.pending && !c.pending.isWhisper ? `<p>${en ? 'A roll is waiting.' : 'Ожидается бросок.'}</p>` : ''}</section><section><h3>${en ? 'Goals and promises' : 'Цели и обещания'}</h3>${goals.map(q => `<p><strong>${esc(q.name)}</strong>${q.stage ? ` · ${esc(q.stage)}` : ''}${q.aliases?.length ? ` · ${en ? 'Also known as' : 'Также известно как'}: ${esc(q.aliases.join(', '))}` : ''}${associated(q).length ? ` · ${en ? 'Related' : 'Связано'}: ${esc(associated(q).join(', '))}` : ''}${deadline(q)} ${sourceButton(q.sourceId)}</p>`).join('')}${notes.map(n => `<p>${esc(n.text)}${deadline(n)} ${sourceButton(n.sourceId)}</p>`).join('') || (!goals.length ? `<p>${en ? 'No verified active goals yet.' : 'Пока нет подтверждённых активных целей.'}</p>` : '')}</section><section><h3>${en ? 'Recent events' : 'Последние события'}</h3>${events.length ? events.map(e => `<p>${esc(e.text.slice(0,220))}${e.text.length > 220 ? '…' : ''} ${sourceButton(e.id)}</p>`).join('') : `<p>${en ? 'No public events yet.' : 'Пока нет открытых событий.'}</p>`}</section></div><div id="resumeSourceExcerpt" class="resume-source-excerpt" role="status" hidden></div><p class="resume-footnote">${en ? 'Only records with an available public source are shown. Game time:' : 'Показаны записи с доступным открытым источником. Игровое время:'} ${Number(c.clockMinutes || 0)} ${en ? 'min' : 'мин'}.</p>`;
+}
+$('campaignResumeContent')?.addEventListener('click', e => {
+ const btn = e.target.closest('[data-resume-source]'); if (!btn) return;
+ const item = [...$('journal').querySelectorAll('[data-entry-id]')].find(el => el.dataset.entryId === btn.dataset.resumeSource);
+ if (item) { if (item.tagName === 'DETAILS') item.open = true; item.scrollIntoView({behavior:'smooth', block:'center'}); item.setAttribute('tabindex','-1'); item.focus({preventScroll:true}); return; }
+ const source = (current()?.resumeSources || []).find(x => x.id === btn.dataset.resumeSource);
+ const excerpt = $('resumeSourceExcerpt'); if (source && excerpt) { excerpt.textContent = source.text; excerpt.hidden = false; }
+});
+
 // Combat Tracker
 function renderCombatTracker() {
   const c = current();
@@ -1818,6 +1880,8 @@ function renderCombatTracker() {
     return;
   }
   bar.hidden = false;
+  const attackBtn = $('combatAttackBtn');
+  if (attackBtn) attackBtn.disabled = busy || !(c.initiative.combatants || c.initiative.order || []).length;
   const roundEl = $('combatRoundText');
   if (roundEl) roundEl.textContent = `Раунд ${c.initiative.round || 1}`;
 
@@ -1826,16 +1890,105 @@ function renderCombatTracker() {
     orderList.innerHTML = (c.initiative.combatants || c.initiative.order || []).map((cb, idx) => {
       const isTurn = idx === (c.initiative.turnIndex || 0);
       const isHero = cb.kind === 'hero';
-      const hpStr = cb.hp != null && cb.maxHp ? ` · ❤️ ${cb.hp}/${cb.maxHp}` : '';
+      const hero = isHero ? c.characters.find(h => h.id === (cb.characterId || cb.id)) : null;
+      const hp = hero?.hp ?? cb.hp, maxHp = hero?.maxHp ?? cb.maxHp;
+      const hpStr = hp != null && maxHp != null ? ` · ❤️ ${hp}/${maxHp}` : '';
       return `<div class="combat-turn-chip ${isHero ? 'hero' : 'enemy'} ${isTurn ? 'active' : ''}">
         ${isTurn ? '<span style="color:var(--gold);">▶</span> ' : ''}
         <span>${esc(cb.name)}</span>
         <span class="init-val">⚡ ${cb.initiative}</span>
         ${hpStr ? `<span class="hp-val">${hpStr}</span>` : ''}
+        ${!isHero ? `<button type="button" class="combat-enemy-edit" data-combat-enemy="${esc(cb.id)}" title="${getLanguage()==='en'?'Edit enemy AC and HP; map defaults are estimates':'Изменить КД и HP врага; значения по карте условные'}" aria-label="${getLanguage()==='en'?'Edit':'Изменить'} ${esc(cb.name)}">✎</button>` : ''}
       </div>`;
     }).join('');
   }
 }
+
+
+
+// Enemy stats created from map tokens are placeholders and can be corrected.
+const enemyDialog = document.createElement('dialog');
+enemyDialog.id = 'combatEnemyDialog'; enemyDialog.setAttribute('aria-labelledby','combatEnemyTitle');
+enemyDialog.innerHTML = `<form id="combatEnemyForm"><div class="dialog-heading"><h2 id="combatEnemyTitle"></h2><button type="button" class="close" id="combatEnemyClose" aria-label="Close">×</button></div><p id="combatEnemyHelp" class="dialog-note"></p><label><span id="enemyAcLabel"></span><input id="enemyAc" type="number" min="0" max="50" step="1" required></label><div class="two-col"><label><span id="enemyHpLabel"></span><input id="enemyHp" type="number" min="0" max="9999" step="1" required></label><label><span id="enemyMaxHpLabel"></span><input id="enemyMaxHp" type="number" min="1" max="9999" step="1" required></label></div><p id="combatEnemyError" class="combat-start-error" role="alert" hidden></p><div class="dialog-actions"><button type="button" id="combatEnemyCancel" class="quiet"></button><button type="submit" id="combatEnemySave" class="primary"></button></div></form>`;
+document.body.append(enemyDialog);
+let enemyContext = null, enemySubmitting = false;
+$('combatEnemyClose').onclick = $('combatEnemyCancel').onclick = () => enemyDialog.close();
+$('combatOrderList').addEventListener('click', e => {
+ const button=e.target.closest('[data-combat-enemy]'), c=current(); if(!button || !c || busy) return;
+ const enemy=(c.initiative?.combatants || []).find(x=>x.id===button.dataset.combatEnemy && x.kind==='enemy'); if(!enemy) return;
+ const en=getLanguage()==='en'; enemyContext={campaignId:c.id,combatantId:enemy.id};
+ $('combatEnemyTitle').textContent=(en?'Edit enemy: ':'Параметры врага: ')+enemy.name;
+ $('combatEnemyHelp').textContent=en?'Enemies created from map tokens start with estimated AC 12 and HP 15. Enter their actual values.':'Врагам с карты назначаются условные КД 12 и HP 15. Укажите фактические значения.';
+ $('enemyAcLabel').textContent=en?'Armor class':'Класс доспеха'; $('enemyHpLabel').textContent=en?'Current HP':'Текущие HP'; $('enemyMaxHpLabel').textContent=en?'Maximum HP':'Максимум HP';
+ $('enemyAc').value=enemy.ac ?? 12; $('enemyHp').value=enemy.hp ?? 15; $('enemyMaxHp').value=enemy.maxHp ?? 15;
+ $('combatEnemyCancel').textContent=en?'Cancel':'Отмена'; $('combatEnemySave').textContent=en?'Save':'Сохранить'; $('combatEnemyError').hidden=true; enemyDialog.showModal();
+});
+$('combatEnemyForm').addEventListener('submit', async e => {
+ e.preventDefault(); if(enemySubmitting || busy || !enemyContext)return;
+ if(current()?.id!==enemyContext.campaignId){$('combatEnemyError').textContent=getLanguage()==='en'?'Campaign changed. Reopen this form.':'Кампания изменилась. Откройте форму заново.'; $('combatEnemyError').hidden=false;return;}
+ enemySubmitting=true; $('combatEnemySave').disabled=true; $('combatEnemyError').hidden=true;
+ try {const res=await api('combat/enemy',{...enemyContext,ac:Number($('enemyAc').value),hp:Number($('enemyHp').value),maxHp:Number($('enemyMaxHp').value)}); const c=state.campaigns.find(x=>x.id===enemyContext.campaignId);if(c)c.initiative=res.initiative;enemyDialog.close();render();}
+ catch(err){$('combatEnemyError').textContent=err.message;$('combatEnemyError').hidden=false;}
+ finally{enemySubmitting=false;$('combatEnemySave').disabled=false;}
+});
+
+let attackCampaignId = null, attackActorId = null, attackSubmitting = false, attackRequestId = null, attackPreviewAc = null;
+const attackPreview = document.createElement('p'); attackPreview.id='attackPreview'; attackPreview.className='dialog-note'; attackPreview.setAttribute('role','status');
+$('attackDamage').closest('.two-col').before(attackPreview);
+$('attackBonus').min='-20'; $('attackBonus').max='50';
+function updateAttackMode(){
+ const two = $('attackMode').value !== 'normal';
+ $('attackDie2Label').hidden = !two; $('attackDie2').required = two; $('attackDie2').disabled = !two; updateAttackPreview();
+}
+function updateAttackPreview(){
+ const c=current(), entries=c?.initiative?.combatants || c?.initiative?.order || [];
+ const target=entries.find(x=>x.id===$('attackTarget').value), hero=target?.kind==='hero' ? c.characters.find(h=>h.id===(target.characterId || target.id)) : null;
+ const ac=hero?.ac ?? target?.ac ?? (target?.kind==='enemy' ? 12 : null), en=getLanguage()==='en';
+ const inputs=[$('attackDie'), ...($('attackMode').value==='normal' ? [] : [$('attackDie2')])];
+ const dice=inputs.map(x=>Number(x.value)); const bonusInput=$('attackBonus'), bonus=Number(bonusInput.value);
+ const valid=ac!=null && inputs.every((x,i)=>x.value!=='' && Number.isInteger(dice[i]) && dice[i]>=1 && dice[i]<=20) && bonusInput.value!=='' && Number.isInteger(bonus) && bonus>=-20 && bonus<=50;
+ attackPreviewAc=valid?ac:null;
+ if(!valid){ attackPreview.textContent=en?'Enter a target, d20 result and bonus to check the attack.':'Выберите цель и введите d20 и бонус, чтобы проверить атаку.'; $('attackDamage').required=false; $('attackDamage').disabled=true; return; }
+ const natural=$('attackMode').value==='advantage'?Math.max(...dice):$('attackMode').value==='disadvantage'?Math.min(...dice):dice[0];
+ const hit=natural===20 || (natural!==1 && natural+bonus>=ac);
+ attackPreview.textContent=`d20 ${natural} ${bonus>=0?'+':''}${bonus} = ${natural+bonus} / ${en?'AC':'КД'} ${ac} · ${hit?(natural===20?(en?'Critical hit — include extra damage dice':'Критическое попадание — учтите дополнительные кости урона'):(en?'Hit — enter total damage':'Попадание — введите полный урон')):(en?'Miss — no damage roll needed':'Промах — урон бросать не нужно')}`;
+ $('attackDamage').required=hit; $('attackDamage').disabled=!hit;
+}
+$('attackMode').addEventListener('change', updateAttackMode);
+$('combatAttackForm').addEventListener('input', () => { attackRequestId = null; updateAttackPreview(); });
+$('combatAttackForm').addEventListener('change', () => { attackRequestId = null; updateAttackPreview(); });
+$('combatAttackBtn').addEventListener('click', () => {
+ const c = current(), entries = c?.initiative?.combatants || c?.initiative?.order || [];
+ const actor = entries[c?.initiative?.turnIndex || 0];
+ if (busy || !c?.initiative?.active || !actor) return;
+ const targets = entries.filter(x => x.id !== actor.id);
+ if (!targets.length) return toast(getLanguage()==='en' ? 'No other combatants to target.' : 'Нет доступных целей.');
+ attackCampaignId = c.id; attackActorId = actor.id; attackRequestId = null;
+ $('combatAttackForm').reset(); $('attackTarget').innerHTML = targets.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+ $('attackActor').textContent = (getLanguage()==='en' ? 'Active combatant: ' : 'Текущий участник: ') + actor.name;
+ $('attackError').hidden = true; $('attackResult').hidden = true; $('attackSubmit').disabled = false;
+ updateAttackMode(); $('combatAttackDialog').showModal();
+});
+$('combatAttackForm').addEventListener('submit', async e => {
+ e.preventDefault(); if (attackSubmitting || busy) return;
+ const c = current(), en = getLanguage()==='en';
+ if (!c || c.id !== attackCampaignId || !c.initiative?.active || (c.initiative.combatants || c.initiative.order || [])[c.initiative.turnIndex || 0]?.id !== attackActorId) {
+  $('attackError').textContent = en ? 'The active turn changed. Close and reopen the attack.' : 'Активный ход изменился. Закройте и откройте атаку заново.'; $('attackError').hidden = false; return;
+ }
+ const mode = $('attackMode').value, rolls = [Number($('attackDie').value)];
+ if (mode !== 'normal') rolls.push(Number($('attackDie2').value));
+ const body = {campaignId:c.id,actorId:attackActorId,targetId:$('attackTarget').value,rolls,mode,attackBonus:Number($('attackBonus').value),damage:$('attackDamage').disabled?0:Number($('attackDamage').value),expectedAc:attackPreviewAc,label:$('attackLabel').value.trim(),requestId:attackRequestId ||= crypto.randomUUID()};
+ if(attackPreviewAc===null){$('attackError').textContent=en?'Enter valid dice and bonus before submitting.':'Введите допустимые результаты кубиков и бонус.'; $('attackError').hidden=false; return;}
+ attackSubmitting = true; $('attackSubmit').disabled = true; $('attackError').hidden = true;
+ try {
+  const response = await api('combat/attack',body), campaign = state.campaigns.find(x=>x.id===body.campaignId), r=response.result;
+  if (campaign) { campaign.initiative=response.initiative; campaign.characters=response.characters; }
+  $('attackResult').textContent = `${r.natural} ${body.attackBonus>=0?'+':''}${body.attackBonus} = ${r.total} / AC ${r.ac} · ${r.hit ? (r.critical ? (en?'Critical hit':'Критическое попадание') : (en?'Hit':'Попадание')) : (en?'Miss':'Промах')} · ${en?'Damage':'Урон'} ${r.damage} · HP ${r.hpBefore} → ${r.hpAfter}${r.absorbedTempHp ? ` (${en?'temporary HP absorbed':'поглощено временными HP'}: ${r.absorbedTempHp})` : ''}`;
+  $('attackResult').hidden=false; render();
+  try { const next = await api('state'); state = next; render(); } catch (refreshError) { toast(en?'Attack applied; reconnect to refresh the table.':'Атака применена; обновите связь для синхронизации стола.'); }
+ } catch (error) { $('attackError').textContent=error.message; $('attackError').hidden=false; $('attackSubmit').disabled=false; }
+ finally { attackSubmitting=false; }
+});
 
 $('combatNextTurnBtn')?.addEventListener('click', async () => {
   if (busy || !activeId) return;
@@ -1934,7 +2087,7 @@ $('combatStartForm').addEventListener('submit', async e => {
 $('hudFogToggle')?.addEventListener('click', async () => {
   if (busy || !activeId) return;
   const c = current();
-  const m = (c.maps || [])[0];
+  const m = (c.maps || []).find(x => x.id === activeMapId) || (c.maps || [])[0];
   if (!m) return toast('Нет активной карты');
   try {
     const res = await api('map/fog', { id: activeId, mapId: m.id, action: 'toggle' });
@@ -1972,9 +2125,10 @@ document.querySelectorAll('.random-gen-tabs .tab-btn').forEach(btn => {
 $('randomGenRollBtn')?.addEventListener('click', async () => {
   if (!activeId) return toast('Откройте кампанию');
   playSfx('dice');
-  $('randomGenResult').innerHTML = '<p class="dialog-note">Создаём генерацию на основе мира...</p>';
+  const useAi = Boolean($('randomGenUseAi')?.checked);
+  $('randomGenResult').innerHTML = `<p class="dialog-note">${useAi ? '🧠 Нейросеть придумывает событие под ваш сюжет...' : '🎲 Бросаем таблицы приключений...'}</p>`;
   try {
-    const res = await api('generate/random', { id: activeId, type: currentGenType, apply: false });
+    const res = await api('generate/random', { id: activeId, type: currentGenType, useAi, apply: false });
     lastGenResult = res;
     renderGenResult(res);
   } catch (err) {
@@ -2013,7 +2167,7 @@ function renderGenResult(res) {
     `;
     if (applyBtn) {
       applyBtn.hidden = false;
-      applyBtn.textContent = '⚔️ Развернуть на карте и начать бой';
+      applyBtn.textContent = '⚔️ Развернуть на карте';
     }
   } else if (res.type === 'loot' && res.loot) {
     const loot = res.loot;
@@ -2021,7 +2175,7 @@ function renderGenResult(res) {
       <div class="random-gen-card">
         <h4>💎 ${esc(loot.name)}</h4>
         <div class="card-subtitle">Уровень сокровищ: ${esc(loot.tier || 'Обычный')}</div>
-        <p><strong>Золотые монеты:</strong> ${loot.gold || 0} зм</p>
+        <p><strong>Монеты:</strong> ${loot.gold || 0} зм${loot.silver ? ` · ${loot.silver} см` : ''}</p>
         ${loot.items?.length ? `<strong>Предметы:</strong><ul>${loot.items.map(it => `<li>${esc(it.name)}: <small>${esc(it.description || '')}</small></li>`).join('')}</ul>` : ''}
       </div>
     `;
@@ -2036,7 +2190,8 @@ function renderGenResult(res) {
         <h4>👤 ${esc(npc.name)}</h4>
         <div class="card-subtitle">${esc(npc.race || '')} · ${esc(npc.role || '')} · Отношение: ${esc(npc.attitude || 'Нейтрален')}</div>
         ${npc.trait ? `<p><strong>Особенность:</strong> ${esc(npc.trait)}</p>` : ''}
-        ${npc.secret ? `<p><strong>Секрет / Тайна:</strong> ${esc(npc.secret)}</p>` : ''}
+        ${npc.hook ? `<p><strong>Зацепка:</strong> ${esc(npc.hook)}</p>` : ''}
+        ${npc.secret ? `<p><strong>Тайна ГМ:</strong> ${esc(npc.secret)}</p>` : ''}
       </div>
     `;
     if (applyBtn) {

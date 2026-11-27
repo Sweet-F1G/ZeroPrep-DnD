@@ -1,4 +1,5 @@
 import {availableHints} from './dm-state.mjs';
+import {combatView} from './combat.mjs';
 import {memoryContext,sourcePassages} from './memory.mjs';
 import {createHash} from 'node:crypto';
 const hash=entries=>createHash('sha256').update(JSON.stringify(entries)).digest('hex');
@@ -26,6 +27,21 @@ function heroContext(h,c,query){
  const notes=h.notes||'';view.notes=sourcePassages(notes,query,1000);if(notes.length>1000)view.notesIsExcerpt=true;
  return view;
 }
+// Live battle numbers are authoritative; journal entries are historical evidence.
+function tacticalSnapshot(c){
+ if(!c.initiative?.active)return null;
+ const raw=c.initiative,roster=Array.isArray(raw.combatants)?raw.combatants:Array.isArray(raw.order)?raw.order:[];
+ const view=combatView({...c,initiative:{...raw,combatants:roster}});
+ const combatants=view.combatants.map(cb=>pick(cb,['id','characterId','name','kind','hp','maxHp','tempHp','ac','initiative']));
+ const idx=Number.isInteger(view.turnIndex)?view.turnIndex:0;
+ let lastAttack=null,foundStart=false;
+ // Do not attribute an earlier battle's attack to a new encounter.
+ for(const e of (c.journal||[]).slice(-1000).reverse()){
+  if(e.role==='system'&&/^⚔️ Начало боя/u.test(e.text||'')){foundStart=true;break;}
+  if(!lastAttack&&e.role==='system'&&/^⚔️ .* → .*:.*d20 /u.test(e.text||''))lastAttack={...pick(e,['id','at']),text:String(e.text).slice(0,500)};
+ }
+ return {round:view.round??1,turnIndex:idx,activeCombatantId:combatants[idx]?.id||null,combatants,...(lastAttack&&foundStart?{lastAttack}:{} )};
+}
 export function campaignContext(c){
  const valid=summaryValid(c),count=valid?c.summary.count:0;
  // Follow the scene, including the master's last question, rather than a bare "yes".
@@ -35,12 +51,12 @@ export function campaignContext(c){
  const worldEntries=c.dm?.world||[];
  const nonClues=worldEntries.filter(w=>w.kind!=='clue');
  const recentClues=worldEntries.filter(w=>w.kind==='clue').slice(-6);
- dm.world=[...nonClues,...recentClues].map(w=>pick(w,['id','kind','name','description','state','location','attitude','stage','deadlineMinutes','links','visibility']));
+ dm.world=[...nonClues,...recentClues].map(w=>pick(w,['id','kind','name','aliases','description','state','location','attitude','stage','deadlineMinutes','links','visibility','sourceId']));
  dm.boundaries=(c.dm?.boundaries||[]).map(b=>pick(b,['key','kind']));
  const memory=memoryContext(c,query);
  memory.obligations=memory.obligations.map(n=>pick(n,['id','kind','title','text','status','sourceId','actorId','target','deadlineMinutes']));
  return {
-  maps:c.maps||[],dm,encounter:c.encounter||null,hints,name:c.name,edition:c.edition||'legacy',persona:c.persona||'realist_dreamer',personaDetails:c.personaDetails||'',visionObservation:c.visionObservation||null,clockMinutes:c.clockMinutes||0,setting:c.setting,
+  maps:c.maps||[],dm,encounter:c.encounter||null,tactical:tacticalSnapshot(c),hints,name:c.name,edition:c.edition||'legacy',persona:c.persona||'realist_dreamer',personaDetails:c.personaDetails||'',visionObservation:c.visionObservation||null,clockMinutes:c.clockMinutes||0,setting:c.setting,
   source:sourcePassages(c.source||'',query,2400),sourceIsExcerpt:(c.source||'').length>2400,
   memory,inventory:inventoryContext(c,query).map(i=>{const {iconId,...item}=i;return item;}),inventoryIsExcerpt:(c.inventory||[]).length>50,
   wallet:c.wallet||{group:0},loot:(c.loot||[]).filter(l=>!l.claimed),actionProposals:c.actionProposals||[],profile:c.profile||null,
@@ -48,7 +64,7 @@ export function campaignContext(c){
   characters:c.characters.map(h=>heroContext(h,c,query)),
   pending:c.pending,proposals:c.proposals,reaction:c.reaction||null,
   rolls:(c.rolls||[]).slice(-8).map(r=>pick(r,['character','title','rollType','ability','difficulty','total','natural','outcome','reason'])),
-  journal:c.journal.slice(count).map(e=>pick(e,['id','role','text','tacticalHints']))
+  journal:c.journal.slice(count).map(e=>pick(e,['id','role','text','tacticalHints','isWhisper','characterId','characterName']))
  };
 }
 export function summaryPlan(c,manual=false){

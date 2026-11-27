@@ -1,6 +1,8 @@
 // Skazitel Internationalization (i18n) - Russian & English Dictionary
 export const translations = {
   ru: {
+    resumeCampaign: "Продолжить кампанию",
+    combatAttack: "⚔ Атака", attackTitle: "Физическая атака", attackTarget: "Цель", attackMode: "Режим броска", attackNormal: "Обычный", attackAdvantage: "Преимущество", attackDisadvantage: "Помеха", attackDie: "Результат d20", attackDie2: "Второй d20", attackBonus: "Бонус атаки", attackDamage: "Полный урон", attackLabel: "Описание атаки (необязательно)", attackHelp: "Бросьте физические кубики. При критическом попадании включите дополнительные кости в общий урон. Типы урона и сопротивления учитывайте вручную.", attackClose: "Закрыть", attackApply: "Проверить и применить",
     // Brand & Header
     brandTitle: "СКАЗИТЕЛЬ",
     brandSubtitle: "ВАШ МАСТЕР ЗА СТОЛОМ",
@@ -10,7 +12,7 @@ export const translations = {
     tableSettings: "Вид и звук",
     tableAppearance: "Оформление стола",
     tableScale: "Масштаб",
-    localApp: "Локальное приложение · v0.9.5",
+    localApp: "Локальное приложение · v0.9.6",
     gameTable: "ИГРОВОЙ СТОЛ",
     newStory: "Новая история",
     sessionCostLabel: "Сессия",
@@ -96,10 +98,11 @@ export const translations = {
     statusIdle: "Мастер слушает по кнопке",
     statusBusy: "Мастер обдумывает ваш ход…",
     stopVoice: "✋ Перебить мастера",
+    whisperBtn: "Шёпот",
     autoVoice: "Озвучивать",
     liveMicBtn: "🎙 Включить микрофон",
     composerPlaceholder: "Что делает ваш герой? Или запишите реплику кнопкой микрофона.",
-    composerHint: "Пробел: нажать — перебить, удерживать — говорить в режиме по кнопке. В текстовом поле пробел вводит текст. ⌘ / Ctrl + Enter — отправить · v0.9.1",
+    composerHint: "Пробел: нажать — перебить, удерживать — говорить в режиме по кнопке. В текстовом поле пробел вводит текст. ⌘ / Ctrl + Enter — отправить · v0.9.6",
     spaceKey: "ПРОБЕЛ",
 
     // Dialogs & Tools
@@ -123,6 +126,8 @@ export const translations = {
     tableNote: "Настоящие кубики.<br>Ваши решения.<br>Общая история."
   },
   en: {
+    resumeCampaign: "Resume campaign",
+    combatAttack: "⚔ Attack", attackTitle: "Physical attack", attackTarget: "Target", attackMode: "Roll mode", attackNormal: "Normal", attackAdvantage: "Advantage", attackDisadvantage: "Disadvantage", attackDie: "d20 result", attackDie2: "Second d20", attackBonus: "Attack bonus", attackDamage: "Total damage", attackLabel: "Attack description (optional)", attackHelp: "Roll physical dice. For a critical hit, include the extra dice in total damage. Apply damage types and resistances manually.", attackClose: "Close", attackApply: "Check and apply",
     // Brand & Header
     brandTitle: "SKAZITEL",
     brandSubtitle: "YOUR TABLETOP DUNGEON MASTER",
@@ -132,7 +137,7 @@ export const translations = {
     tableSettings: "View & sound",
     tableAppearance: "Table appearance",
     tableScale: "Scale",
-    localApp: "Local App · v0.9.5",
+    localApp: "Local App · v0.9.6",
     gameTable: "GAME TABLE",
     newStory: "New Story",
     sessionCostLabel: "Session",
@@ -219,10 +224,11 @@ export const translations = {
     statusIdle: "DM is listening via button",
     statusBusy: "DM is pondering your move…",
     stopVoice: "✋ Interrupt DM",
+    whisperBtn: "Whisper",
     autoVoice: "Voice Narration",
     liveMicBtn: "🎙 Enable Mic",
     composerPlaceholder: "What does your hero do? Or record your line using the mic button.",
-    composerHint: "Space: tap to interrupt, hold to speak in push-to-talk mode. In text area, Space types. ⌘ / Ctrl + Enter — send · v0.9.1",
+    composerHint: "Space: tap to interrupt, hold to speak in push-to-talk mode. In text area, Space types. ⌘ / Ctrl + Enter — send · v0.9.6",
     spaceKey: "SPACE",
 
     // Dialogs & Tools

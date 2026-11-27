@@ -7,7 +7,7 @@
   --bg-surface: #1C1C1E;
   --bg-surface-elevated: #2C2C2E;
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-focus: #0A84FF;
+  --border-focus: #D4A359;
   --text-main: #F5F5F7;
   --text-muted: #86868B;
   --accent-gold: #D4AF37;
@@ -15,7 +15,7 @@
   --accent-gold-bg: rgba(212, 175, 55, 0.15);
   --danger-crimson: #FF453A;
   --danger-bg: rgba(255, 69, 58, 0.15);
-  --success-emerald: #0A84FF;
+  --success-emerald: #10B981;
   --success-heal: #30D158;
   --heal-bg: rgba(48, 209, 88, 0.15);
   --radius-sm: 8px;
@@ -1742,6 +1742,10 @@ button:active {
 @keyframes combatPulse {
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.02); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .player-combat-banner,
+  .player-combat-banner.your-turn { animation: none; }
 }
 .combat-banner-inner {
   display: flex;

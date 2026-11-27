@@ -30,7 +30,13 @@ export function requestRoll(c,r){
  if(!Object.hasOwn(kind==='save'?abilities:skills,skill))throw Error('Неизвестный навык или спасбросок');
  if(kind==='death'&&(h.hp!==0||(h.deathSaves?.failures??0)>=3||(h.deathSaves?.successes??0)>=3))throw Error('Герой сейчас не делает спасбросок от смерти');
  const mode=r.mode||'normal';if(!['normal','advantage','disadvantage'].includes(mode))throw Error('Неизвестный режим броска');
- return {id:randomUUID(),characterId:h.id,kind,mode,skill,dc:kind==='death'?10:integer(r.dc,1,40,'Сложность'),reason:String(r.reason||'Проверка').slice(0,500),stakes:String(r.stakes||'Последствия определяются ситуацией').slice(0,700)};
+ return {id:randomUUID(),characterId:h.id,kind,mode,skill,dc:kind==='death'?10:integer(r.dc,1,40,'Сложность'),reason:String(r.reason||'Проверка').slice(0,500),stakes:String(r.stakes||'Последствия определяются ситуацией').slice(0,700),...(r.isConcentrationCheck?{isConcentrationCheck:true}:{})};
+}
+export function triggerConcentrationCheck(c,hero,damage){
+ if(!hero?.concentration||damage<=0||hero.hp<=0||c.pending)return null;
+ const dc=Math.min(40,Math.max(10,Math.floor(damage/2)));
+ c.pending=requestRoll(c,{characterId:hero.id,kind:'save',skill:'constitution',mode:'normal',dc,reason:`Удержать концентрацию (${hero.concentration})`,stakes:`При провале заклинание «${hero.concentration}» рассеивается.`,isConcentrationCheck:true});
+ return c.pending;
 }
 export function rollResult(c,raw){
  const p=c.pending;if(!p)throw Error('Сейчас мастер не ожидает бросок');const h=c.characters.find(h=>h.id===p.characterId);if(!h)throw Error('Персонаж не найден');
@@ -38,6 +44,7 @@ export function rollResult(c,raw){
  const chosen=mode==='advantage'?Math.max(...values):mode==='disadvantage'?Math.min(...values):values[0];
  const kind=p.kind||'check',bonus=kind==='death'?0:kind==='save'?(h.saves?.[p.skill]??h.bonuses[p.skill]??0):h.bonuses[p.skill]??0,total=chosen+bonus;
  const event={id:randomUUID(),requestId:p.id,characterId:h.id,character:h.name,kind,skill:p.skill,mode,dice:values,raw:chosen,bonus,total,dc:p.dc,success:total>=p.dc,reason:p.reason,at:new Date().toISOString()};
+ if(p.isConcentrationCheck&&!event.success&&h.concentration){event.brokenSpell=h.concentration;h.concentration='';event.concentrationBroken=true;}
  if(kind==='death'){
   if(h.hp!==0)throw Error('Спасбросок от смерти уже не требуется');const d=h.deathSaves??{successes:0,failures:0};
   if(chosen===20){h.hp=1;h.deathSaves={successes:0,failures:0};event.outcome='regained-consciousness';}
