@@ -233,8 +233,8 @@ $('campaignForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.t
 $('addHero').onclick=()=>{if($('heroForms').children.length>=6)return toast('В форме демо максимум 6 героев.');$('heroForms').insertAdjacentHTML('beforeend',heroFields());};
 $('sourceFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;if(f.size>200000)return toast('Файл должен быть не больше 200 КБ.');$('campaignForm').elements.source.value=await f.text();};
 const PROVIDER_RECOMMENDED={
- openai:['gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-terra','gpt-6-luna','gpt-6.1-sol','gpt-5.6-terra','gpt-5.6-sol','gpt-4o','gpt-4o-mini','o3','o3-mini','gpt-5.4-mini'],
- gemini:['gemini-4-hydrogen','gemini-4-carbon','gemini-4-argon','gemini-3.8-flash','gemini-3.7-flash','gemini-3.1-pro','gemini-2.5-pro','gemini-2.5-flash'],
+ openai:['gpt-6.2-sol','gpt-6.1-terra','gpt-6.2-astra','gpt-6-luna','gpt-6.1-sol','gpt-5.6-terra','gpt-5.6-sol','gpt-4o','gpt-4o-mini','o3','o3-mini','gpt-5.4-mini'],
+ gemini:['gemini-4-hydrogen','gemini-4-carbon','gemini-3.8-flash','gemini-4-argon','gemini-3.7-flash','gemini-3.1-pro','gemini-2.5-pro','gemini-2.5-flash'],
  compatible:['openai/gpt-oss-120b','openai/gpt-oss-20b','qwen/qwen3.8-27b','llama-3.3-70b-versatile','google/gemma-4-31b-it:free']
 };
 let providerModelsCache={};
@@ -286,7 +286,7 @@ function renderOpenAIModelOptions(models,providerOverride=null){
  if(recAvailable.length){
   html+=`<optgroup label="Актуальные модели ${esc(provider.toUpperCase())}">`;
   for(const id of recAvailable){
-   const label=id==='gpt-6-luna'?'✦ gpt-6-luna (Быстрая · кэш)':id==='gpt-6.2-sol'?'✦ gpt-6.2-sol (Рекомендуемая · флагман)':id==='gemini-4-carbon'?'✦ gemini-4-carbon (Быстрая новейшая)':id==='gemini-4-hydrogen'?'✦ gemini-4-hydrogen (Флагман Google)':id==='openai/gpt-oss-120b'?'✦ openai/gpt-oss-120b (Groq)':id;
+   const label=id==='gpt-6-luna'?'✦ gpt-6-luna (Ультра-дёшево для сводок · кэш)':id==='gpt-6.2-sol'?'✦ gpt-6.2-sol (Новейшая · лучший баланс ума и цены)':id==='gpt-6.1-terra'?'✦ gpt-6.1-terra (Самая быстрая для живого стола · x3)':id==='gpt-6.2-astra'?'✦ gpt-6.2-astra (Тяжёлый флагман · макс. глубина)':id==='gemini-4-hydrogen'?'✦ gemini-4-hydrogen (Быстрая новейшая 1M)':id==='gemini-4-carbon'?'✦ gemini-4-carbon (Флагман глубоких рассуждений)':id==='openai/gpt-oss-120b'?'✦ openai/gpt-oss-120b (Groq)':id;
    html+=`<option value="${esc(id)}">${esc(label)}</option>`;
   }
   html+='</optgroup>';
@@ -441,7 +441,7 @@ $('testMultiVoice')?.addEventListener('click',async()=>{
 });
 $('openaiModelSelect').onchange=()=>{const f=$('settingsForm'),sel=$('openaiModelSelect');if(sel.value==='__custom__'){f.elements.model.hidden=false;f.elements.model.required=true;f.elements.model.focus();}else{f.elements.model.hidden=true;f.elements.model.required=false;f.elements.model.value=sel.value;}voiceControls();};
 $('refreshOpenAIModels').onclick=()=>loadOpenAIModels(true);
-$('settingsForm').elements.provider.onchange=e=>{const f=$('settingsForm');const presets={openai:['gpt-6.2-sol','https://api.openai.com/v1'],gemini:['gemini-4-carbon','https://generativelanguage.googleapis.com'],compatible:['openai/gpt-oss-120b','https://api.groq.com/openai/v1']};if(presets[e.target.value]){[f.elements.model.value,f.elements.baseUrl.value]=presets[e.target.value];}if(['openai','gemini','compatible'].includes(e.target.value)){f.elements.reasoningEffort.value='low';const poolEl=$('keyPools').querySelector(`[data-pool="${e.target.value==='compatible'?'groq':e.target.value}"]`);if(poolEl)poolEl.open=true;loadOpenAIModels(false,e.target.value);}voiceControls();};
+$('settingsForm').elements.provider.onchange=e=>{const f=$('settingsForm');const presets={openai:['gpt-6.2-sol','https://api.openai.com/v1'],gemini:['gemini-4-hydrogen','https://generativelanguage.googleapis.com'],compatible:['openai/gpt-oss-120b','https://api.groq.com/openai/v1']};if(presets[e.target.value]){[f.elements.model.value,f.elements.baseUrl.value]=presets[e.target.value];}if(['openai','gemini','compatible'].includes(e.target.value)){f.elements.reasoningEffort.value='low';const poolEl=$('keyPools').querySelector(`[data-pool="${e.target.value==='compatible'?'groq':e.target.value}"]`);if(poolEl)poolEl.open=true;loadOpenAIModels(false,e.target.value);}voiceControls();};
 $('settingsForm').elements.sttProvider.onchange=e=>{$('settingsForm').elements.sttModel.value=({gemini:'gemini-2.0-flash',groq:'whisper-large-v3-turbo',openai:'gpt-4o-mini-transcribe'})[e.target.value];voiceControls();};
 $('settingsForm').elements.baseUrl.oninput=voiceControls;
 $('settingsForm').elements.model.oninput=()=>{const f=$('settingsForm'),sel=$('openaiModelSelect');if(['openai','gemini','compatible'].includes(f.elements.provider.value)&&sel){const match=[...sel.options].find(o=>o.value===f.elements.model.value);if(match)sel.value=match.value;else sel.value='__custom__';}voiceControls();};

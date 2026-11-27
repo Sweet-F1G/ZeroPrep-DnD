@@ -858,7 +858,7 @@ const serverHandler=async(req,res)=>{
    if(next.ttsProvider==='openai'&&(next.ttsModel==='gpt-4o-mini-tts'||!next.ttsModel))next.ttsModel='tts-1';
    if(!['default','fast'].includes(next.serviceTier))throw Error('Неизвестный режим скорости OpenAI');
    if(!['cascade','live'].includes(next.voicePipeline)||!['openai','horde'].includes(next.imageProvider)||!['low','medium','high'].includes(next.imageQuality))throw Error('Неизвестный режим голоса или изображений');
-   if(next.summaryModel&&!['gpt-6-luna','gpt-6.2-sol','gpt-5.6-sol','gpt-4.1-mini','gpt-5.4-mini','gemini-4-carbon','gemini-3.8-flash','gemini-2.5-flash'].includes(next.summaryModel))throw Error('Неизвестная модель сводок');
+   if(next.summaryModel&&!['gpt-6-luna','gpt-6.2-sol','gpt-5.6-sol','gpt-4.1-mini','gpt-5.4-mini','gemini-4-hydrogen','gemini-4-carbon','gemini-3.8-flash','gemini-2.5-flash'].includes(next.summaryModel))throw Error('Неизвестная модель сводок');
    if(!['low','medium','high','xhigh','max'].includes(next.reasoningEffort))throw Error('Неизвестный уровень рассуждений');
    if(next.sessionZeroBoost&&!['on','off'].includes(next.sessionZeroBoost))throw Error('Неизвестный режим умного буста');
    if(next.vision&&!['on','off'].includes(next.vision))throw Error('Неизвестный режим зрения');
