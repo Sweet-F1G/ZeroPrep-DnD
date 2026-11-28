@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {spawn} from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -12,9 +13,9 @@ test('Combat, Fog of War, Player Rest, Resource and Random Generator endpoints',
   const env = {
     ...process.env,
     PORT: '0',
-    SKAZITEL_DATA: `/private/tmp/skazitel-test-${Date.now()}`
+    SKAZITEL_DATA: path.join(os.tmpdir(), `skazitel-test-${Date.now()}`)
   };
-  const proc = spawn('/opt/homebrew/bin/node', [serverPath], { env });
+  const proc = spawn(process.execPath, [serverPath], { env });
 
   let baseUrl = '';
   let appToken = '';
