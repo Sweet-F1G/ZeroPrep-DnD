@@ -292,43 +292,44 @@ export function proceduralMap(c, focus = '', mode = 'tactical') {
  const isWorld = mode === 'world';
  const width = isWorld ? 18 : 14, height = isWorld ? 14 : 12;
  const feetPerCell = isWorld ? 15000 : 5;
+ const ru = /[а-яё]/i.test(`${c.name} ${c.setting || ''} ${focus}`) || !`${c.name} ${c.setting || ''} ${focus}`.trim();
+ const t = (ruStr, enStr) => (ru ? ruStr : enStr);
  const name = focus || (isWorld
-  ? `Карта региона: ${c.setting || c.name}`
-  : (c.dm?.location ? `Поле боя: ${c.dm.location}` : `Сцена: ${c.name}`));
+  ? t(`Карта региона: ${c.setting || c.name}`, `Region Map: ${c.setting || c.name}`)
+  : (c.dm?.location ? t(`Поле боя: ${c.dm.location}`, `Encounter: ${c.dm.location}`) : t(`Сцена: ${c.name}`, `Scene: ${c.name}`)));
  const description = isWorld
-  ? `Картографическая схема земель и трактов. 1 клетка = ~3 мили (1 лига). Проложены дороги, природные преграды, поселения и положение отряда.`
+  ? t(`Картографическая схема земель и трактов. 1 клетка = ~3 мили (1 лига). Проложены дороги, природные преграды, поселения и положение отряда.`, `Regional cartography & trade roads. 1 square = ~3 miles. Highlights roads, terrain hazards, settlements, and party position.`)
   : (focus
-    ? `Тактическое игровое поле «${focus}». 1 клетка = 5 футов. Отмечены укрытия, препятствия и позиции отряда.`
-    : `Поле боя: ${c.setting || 'окружающая местность'}. 1 клетка = 5 футов. Отмечены укрытия, освещение и расстановка.`);
+    ? t(`Тактическое игровое поле «${focus}». 1 клетка = 5 футов. Отмечены укрытия, препятствия и позиции отряда.`, `Tactical battle grid "${focus}". 1 square = 5 ft. Covers, obstacles, and party positions marked.`)
+    : t(`Поле боя: ${c.setting || 'окружающая местность'}. 1 клетка = 5 футов. Отмечены укрытия, освещение и расстановка.`, `Tactical grid: ${c.setting || 'surrounding terrain'}. 1 square = 5 ft. Covers, lighting, and token placement.`));
 
  const tokens = [], terrain = [], routes = [];
  const heroes = c.characters || [];
  const biome = inferBiome(name, `${c.setting || ''} ${focus}`, isWorld ? 'world' : 'tactical');
 
  if (isWorld) {
-  // Natural mountain ridge (top-left), winding river, ancient forest (east)
-  for (const [x, y] of [[1,1],[2,1],[3,1],[4,1],[1,2],[2,2],[3,2],[1,3]]) terrain.push({ x, y, type: 'mountain', label: 'Седой хребет' });
-  for (const [x, y] of [[11,3],[12,3],[13,3],[14,3],[11,4],[12,4],[13,4],[14,4],[12,5],[13,5],[14,5],[15,5],[13,6],[14,6]]) terrain.push({ x, y, type: 'forest', label: 'Вековая пуща' });
-  for (const [x, y] of [[0,9],[1,8],[2,8],[3,7],[4,7],[5,7],[6,8],[7,8],[8,9],[9,10],[10,11],[11,12],[12,13]]) terrain.push({ x, y, type: 'water', label: 'Река Быстрая' });
-  for (const [x, y] of [[3,4],[4,4],[5,5],[6,5],[7,6],[8,7],[9,7],[10,7]]) terrain.push({ x, y, type: 'road', label: 'Северный тракт' });
-  terrain.push({ x: 3, y: 4, type: 'settlement', label: 'Оплотный град' });
-  terrain.push({ x: 14, y: 10, type: 'ruins', label: 'Руины цитадели' });
-  terrain.push({ x: 15, y: 11, type: 'swamp', label: 'Топи' });
+  for (const [x, y] of [[1,1],[2,1],[3,1],[4,1],[1,2],[2,2],[3,2],[1,3]]) terrain.push({ x, y, type: 'mountain', label: t('Седой хребет', 'Frostpeak Ridge') });
+  for (const [x, y] of [[11,3],[12,3],[13,3],[14,3],[11,4],[12,4],[13,4],[14,4],[12,5],[13,5],[14,5],[15,5],[13,6],[14,6]]) terrain.push({ x, y, type: 'forest', label: t('Вековая пуща', 'Whisperwood') });
+  for (const [x, y] of [[0,9],[1,8],[2,8],[3,7],[4,7],[5,7],[6,8],[7,8],[8,9],[9,10],[10,11],[11,12],[12,13]]) terrain.push({ x, y, type: 'water', label: t('Река Быстрая', 'Swiftwater') });
+  for (const [x, y] of [[3,4],[4,4],[5,5],[6,5],[7,6],[8,7],[9,7],[10,7]]) terrain.push({ x, y, type: 'road', label: t('Северный тракт', 'King\'s Road') });
+  terrain.push({ x: 3, y: 4, type: 'settlement', label: t('Оплотный град', 'Bastion Keep') });
+  terrain.push({ x: 14, y: 10, type: 'ruins', label: t('Руины цитадели', 'Sunken Citadel') });
+  terrain.push({ x: 15, y: 11, type: 'swamp', label: t('Топи', 'Mire') });
 
   routes.push(
-   { from: [3, 4], to: [8, 7], style: 'road', label: 'Королевский тракт' },
-   { from: [8, 7], to: [13, 5], style: 'trail', label: 'Лесная тропа' },
-   { from: [8, 7], to: [14, 10], style: 'trail', label: 'Старая гать' }
+   { from: [3, 4], to: [8, 7], style: 'road', label: t('Королевский тракт', 'King\'s Road') },
+   { from: [8, 7], to: [13, 5], style: 'trail', label: t('Лесная тропа', 'Forest Trail') },
+   { from: [8, 7], to: [14, 10], style: 'trail', label: t('Старая гать', 'Old Causeway') }
   );
 
   tokens.push(
-   { id: 'world-party', label: `Отряд (${heroes.map(h => h.name).join(', ') || 'Герои'})`, characterId: null, kind: 'hero', x: 8, y: 7 },
-   { id: 'loc-capital', label: 'Стольный город / Оплот', characterId: null, kind: 'object', x: 3, y: 4 },
-   { id: 'loc-inn', label: 'Трактир «Сломанный щит»', characterId: null, kind: 'object', x: 6, y: 5 },
-   { id: 'loc-landmark', label: c.dm?.location || 'Сторожевая башня', characterId: null, kind: 'object', x: 10, y: 7 },
-   { id: 'loc-forest', label: 'Сердце Шепчущей пущи', characterId: null, kind: 'object', x: 13, y: 4 },
-   { id: 'loc-pass', label: 'Перевал Ветров', characterId: null, kind: 'object', x: 2, y: 2 },
-   { id: 'loc-danger', label: 'Забытые катакомбы (угроза)', characterId: null, kind: 'enemy', x: 14, y: 10 }
+   { id: 'world-party', label: t(`Отряд (${heroes.map(h => h.name).join(', ') || 'Герои'})`, `Party (${heroes.map(h => h.name).join(', ') || 'Heroes'})`), characterId: null, kind: 'hero', x: 8, y: 7 },
+   { id: 'loc-capital', label: t('Стольный город / Оплот', 'Bastion Keep'), characterId: null, kind: 'object', x: 3, y: 4 },
+   { id: 'loc-inn', label: t('Трактир «Сломанный щит»', 'Broken Shield Inn'), characterId: null, kind: 'object', x: 6, y: 5 },
+   { id: 'loc-landmark', label: c.dm?.location || t('Сторожевая башня', 'Old Watchtower'), characterId: null, kind: 'object', x: 10, y: 7 },
+   { id: 'loc-forest', label: t('Сердце Шепчущей пущи', 'Heart of Whisperwood'), characterId: null, kind: 'object', x: 13, y: 4 },
+   { id: 'loc-pass', label: t('Перевал Ветров', 'Windward Pass'), characterId: null, kind: 'object', x: 2, y: 2 },
+   { id: 'loc-danger', label: t('Забытые катакомбы (угроза)', 'Forgotten Vault (Danger)'), characterId: null, kind: 'enemy', x: 14, y: 10 }
   );
  } else {
   const startY = height - 2, startX = Math.floor(width / 2);
@@ -344,39 +345,39 @@ export function proceduralMap(c, focus = '', mode = 'tactical') {
   });
 
   const text = `${c.name} ${c.setting || ''} ${c.source || ''} ${focus}`.toLowerCase();
-  if (text.includes('таверн') || text.includes('трактир') || text.includes('зал')) {
+  if (text.includes('таверн') || text.includes('трактир') || text.includes('зал') || text.includes('tavern') || text.includes('inn')) {
    for (let x = 0; x < width; x++) { terrain.push({ x, y: 0, type: 'wall' }); if (x !== 6 && x !== 7) terrain.push({ x, y: height - 1, type: 'wall' }); }
    for (let y = 1; y < height - 1; y++) { terrain.push({ x: 0, y, type: 'wall' }); terrain.push({ x: width - 1, y, type: 'wall' }); }
-   terrain.push({ x: 6, y: height - 1, type: 'door', label: 'Дубовые двери' }, { x: 7, y: height - 1, type: 'door', label: 'Вход' });
-   terrain.push({ x: 11, y: 1, type: 'fire', label: 'Камин' }, { x: 4, y: 4, type: 'wood', label: 'Дубовый стол' }, { x: 9, y: 5, type: 'wood', label: 'Стол у очага' });
+   terrain.push({ x: 6, y: height - 1, type: 'door', label: t('Дубовые двери', 'Oak Doors') }, { x: 7, y: height - 1, type: 'door', label: t('Вход', 'Entrance') });
+   terrain.push({ x: 11, y: 1, type: 'fire', label: t('Камин', 'Hearth') }, { x: 4, y: 4, type: 'wood', label: t('Дубовый стол', 'Oak Table') }, { x: 9, y: 5, type: 'wood', label: t('Стол у очага', 'Fireside Table') });
    tokens.push(
-    { id: 'obj-bar', label: 'Стойка трактирщика', characterId: null, kind: 'object', x: 5, y: 2 },
-    { id: 'obj-hearth', label: 'Очаг с огнём', characterId: null, kind: 'object', x: 11, y: 1 },
-    { id: 'obj-table-1', label: 'Стол завсегдатаев (укрытие)', characterId: null, kind: 'object', x: 4, y: 4 },
-    { id: 'obj-table-2', label: 'Сундук кладовой', characterId: null, kind: 'object', x: 2, y: 2 }
+    { id: 'obj-bar', label: t('Стойка трактирщика', 'Innkeeper Bar'), characterId: null, kind: 'object', x: 5, y: 2 },
+    { id: 'obj-hearth', label: t('Очаг с огнём', 'Roaring Hearth'), characterId: null, kind: 'object', x: 11, y: 1 },
+    { id: 'obj-table-1', label: t('Стол завсегдатаев (укрытие)', 'Tavern Table (Cover)'), characterId: null, kind: 'object', x: 4, y: 4 },
+    { id: 'obj-table-2', label: t('Сундук кладовой', 'Pantry Chest'), characterId: null, kind: 'object', x: 2, y: 2 }
    );
-  } else if (text.includes('башн') || text.includes('руин') || text.includes('крепост') || text.includes('подземел') || text.includes('пещер') || text.includes('склеп')) {
+  } else if (text.includes('башн') || text.includes('руин') || text.includes('крепост') || text.includes('подземел') || text.includes('пещер') || text.includes('склеп') || text.includes('tower') || text.includes('ruin') || text.includes('crypt') || text.includes('dungeon')) {
    for (let x = 2; x <= 11; x++) if (x !== 6 && x !== 7) terrain.push({ x, y: 1, type: 'wall' });
-   for (const [x, y] of [[2,2],[2,3],[11,2],[11,3],[4,5],[9,5],[3,8],[10,8]]) terrain.push({ x, y, type: 'stone', label: 'Каменная колонна (+2 КД)' });
-   terrain.push({ x: 7, y: 2, type: 'fire', label: 'Древняя жаровня' }, { x: 1, y: 6, type: 'pit', label: 'Провал в полу' }, { x: 6, y: 1, type: 'ruins', label: 'Разбитая арка' });
+   for (const [x, y] of [[2,2],[2,3],[11,2],[11,3],[4,5],[9,5],[3,8],[10,8]]) terrain.push({ x, y, type: 'stone', label: t('Каменная колонна (+2 КД)', 'Stone Pillar (+2 AC)') });
+   terrain.push({ x: 7, y: 2, type: 'fire', label: t('Древняя жаровня', 'Ancient Brazier') }, { x: 1, y: 6, type: 'pit', label: t('Провал в полу', 'Collapsed Pit') }, { x: 6, y: 1, type: 'ruins', label: t('Разбитая арка', 'Broken Archway') });
    tokens.push(
-    { id: 'obj-altar', label: 'Руинный алтарь', characterId: null, kind: 'object', x: 7, y: 3 },
-    { id: 'obj-cover-l', label: 'Развал камней (укрытие)', characterId: null, kind: 'object', x: 4, y: 6 },
-    { id: 'obj-cover-r', label: 'Опрокинутая статуя', characterId: null, kind: 'object', x: 10, y: 6 },
-    { id: 'enemy-1', label: 'Страж руин', characterId: null, kind: 'enemy', ac: 13, hp: 18, maxHp: 18, x: 7, y: 4 }
+    { id: 'obj-altar', label: t('Руинный алтарь', 'Ruined Altar'), characterId: null, kind: 'object', x: 7, y: 3 },
+    { id: 'obj-cover-l', label: t('Развал камней (укрытие)', 'Fallen Rubble (Cover)'), characterId: null, kind: 'object', x: 4, y: 6 },
+    { id: 'obj-cover-r', label: t('Опрокинутая статуя', 'Fallen Statue'), characterId: null, kind: 'object', x: 10, y: 6 },
+    { id: 'enemy-1', label: t('Страж руин', 'Ruin Sentinel'), characterId: null, kind: 'enemy', ac: 13, hp: 18, maxHp: 18, x: 7, y: 4 }
    );
   } else {
    for (let y = 0; y < height; y++) terrain.push({ x: 6, y, type: 'road' }, { x: 7, y, type: 'road' });
-   for (const [x, y] of [[1,2],[2,3],[1,7],[2,8],[11,2],[12,3],[11,6],[12,7],[11,9]]) terrain.push({ x, y, type: 'forest', label: 'Густые деревья' });
-   for (const [x, y] of [[9,0],[9,1],[10,2],[10,3],[9,4]]) terrain.push({ x, y, type: 'water', label: 'Лесной ручей' });
-   terrain.push({ x: 8, y: 2, type: 'bridge', label: 'Деревянный мосток' });
-   terrain.push({ x: 4, y: 8, type: 'fire', label: 'Походный костёр' });
-   terrain.push({ x: 4, y: 5, type: 'stone', label: 'Валун (укрытие +2 КД)' });
+   for (const [x, y] of [[1,2],[2,3],[1,7],[2,8],[11,2],[12,3],[11,6],[12,7],[11,9]]) terrain.push({ x, y, type: 'forest', label: t('Густые деревья', 'Dense Pines') });
+   for (const [x, y] of [[9,0],[9,1],[10,2],[10,3],[9,4]]) terrain.push({ x, y, type: 'water', label: t('Лесной ручей', 'Forest Brook') });
+   terrain.push({ x: 8, y: 2, type: 'bridge', label: t('Деревянный мосток', 'Timber Bridge') });
+   terrain.push({ x: 4, y: 8, type: 'fire', label: t('Походный костёр', 'Campfire') });
+   terrain.push({ x: 4, y: 5, type: 'stone', label: t('Валун (укрытие +2 КД)', 'Boulder (+2 AC Cover)') });
    tokens.push(
-    { id: 'obj-rock', label: 'Мшистый валун (укрытие)', characterId: null, kind: 'object', x: 4, y: 5 },
-    { id: 'obj-camp', label: 'Кострище привала', characterId: null, kind: 'object', x: 4, y: 8 },
-    { id: 'obj-wagon', label: 'Брошенная повозка', characterId: null, kind: 'object', x: 9, y: 7 },
-    { id: 'enemy-scout', label: 'Дозорный из засады', characterId: null, kind: 'enemy', ac: 13, hp: 14, maxHp: 14, x: 7, y: 2 }
+    { id: 'obj-rock', label: t('Мшистый валун (укрытие)', 'Mossy Boulder (Cover)'), characterId: null, kind: 'object', x: 4, y: 5 },
+    { id: 'obj-camp', label: t('Кострище привала', 'Campfire Ring'), characterId: null, kind: 'object', x: 4, y: 8 },
+    { id: 'obj-wagon', label: t('Брошенная повозка', 'Abandoned Wagon'), characterId: null, kind: 'object', x: 9, y: 7 },
+    { id: 'enemy-scout', label: t('Дозорный из засады', 'Ambush Scout'), characterId: null, kind: 'enemy', ac: 13, hp: 14, maxHp: 14, x: 7, y: 2 }
    );
   }
  }

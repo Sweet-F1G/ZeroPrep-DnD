@@ -11,6 +11,20 @@ let activeTab = 'board';
 let zoomFit = true;
 let toastTimer = null;
 
+const isRu = () => localStorage.getItem('skazitel-lang') === 'ru';
+const L = (ru, en) => (isRu() ? ru : en);
+
+function applyWindowLang() {
+  document.documentElement.lang = isRu() ? 'ru' : 'en';
+  document.title = L('Сказитель — Игровое поле и Граф', 'Skazitel — Tabletop Board & Graph');
+  const bTab = document.querySelector('[data-bw-tab="board"]');
+  const gTab = document.querySelector('[data-bw-tab="graph"]');
+  if (bTab) bTab.textContent = L('Игровое поле', 'Game Board');
+  if (gTab) gTab.textContent = L('Граф мира и клятвы', 'World Graph');
+  if ($('bwWorldBtn')) $('bwWorldBtn').textContent = L('Карта мира', 'World Map');
+  if ($('bwTacticalBtn')) $('bwTacticalBtn').textContent = L('Новая доска', 'New Board');
+}
+
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -59,10 +73,10 @@ function renderPartyStrip(c) {
     const isTurn = Boolean(combat?.active && combat.combatants?.[combat.turnIndex]?.characterId === h.id);
     return `<div class="hero-ribbon-chip ${isTurn ? 'is-turn' : ''}">
       <span class="hrc-name">${esc(h.name)}</span>
-      <span class="hrc-meta">КД ${h.ac}</span>
+      <span class="hrc-meta">${L('КД', 'AC')} ${h.ac}</span>
       <span class="hrc-hp">${h.hp}/${h.maxHp}</span>
       <span class="hrc-bar"><i style="width:${pct}%"></i></span>
-      ${h.concentration ? `<span class="hrc-conc" title="Концентрация">✦ ${esc(h.concentration)}</span>` : ''}
+      ${h.concentration ? `<span class="hrc-conc" title="${L('Концентрация', 'Concentration')}">✦ ${esc(h.concentration)}</span>` : ''}
     </div>`;
   }).join('');
 }
@@ -81,10 +95,10 @@ function renderBoardPane(c) {
 
   if ($('bwFogBtn')) {
     $('bwFogBtn').classList.toggle('active', !!activeMap?.fogOfWar);
-    $('bwFogBtn').textContent = activeMap?.fogOfWar ? 'Туман: ВКЛ' : 'Туман: ВЫКЛ';
+    $('bwFogBtn').textContent = activeMap?.fogOfWar ? L('Туман: ВКЛ', 'Fog: ON') : L('Туман: ВЫКЛ', 'Fog: OFF');
   }
   if ($('bwFitBtn')) {
-    $('bwFitBtn').textContent = zoomFit ? 'Вписать: ВКЛ' : 'Масштаб 100%';
+    $('bwFitBtn').textContent = zoomFit ? L('Вписать: ВКЛ', 'Fit: ON') : L('Масштаб 100%', 'Scale 100%');
   }
 
   const updateMap = updated => {
@@ -130,10 +144,11 @@ async function renderGraphPane(c) {
 }
 
 function renderAll() {
+  applyWindowLang();
   const c = current();
   if (!c) return;
   activeId = c.id;
-  $('bwCampaignTitle').textContent = c.name || 'Игровое поле';
+  $('bwCampaignTitle').textContent = c.name || L('Игровое поле', 'Tabletop Board');
   renderPartyStrip(c);
   if (activeTab === 'board') renderBoardPane(c);
   else renderGraphPane(c);

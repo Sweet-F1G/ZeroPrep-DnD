@@ -12,11 +12,11 @@
 
 ## 📸 Скриншоты интерфейса (v0.9.6 · Studio 13")
 
-![Студийный режим «Доска + Чат» на экране 13"](docs/screenshots/01-studio-split-board.png)
+![Студийный режим «Доска + Чат» на экране 13"](docs/screenshots/ru/01-studio-split-board.png)
 
 | Отдельное окно доски и графа (`/board` · Обсидиан) | Хроника и карточки партии (Обсидиан) |
 | :---: | :---: |
-| ![Отдельное окно тактического поля](docs/screenshots/02-separate-board-dark.png) | ![Хроника приключения и герои](docs/screenshots/03-chronicle-obsidian.png) |
+| ![Отдельное окно тактического поля](docs/screenshots/ru/02-separate-board-dark.png) | ![Хроника приключения и герои](docs/screenshots/ru/03-chronicle-obsidian.png) |
 
 ---
 

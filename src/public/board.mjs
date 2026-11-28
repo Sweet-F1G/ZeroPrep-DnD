@@ -1,5 +1,9 @@
 // Shared Tabletop Board & World Cartography Renderer (Desktop DM + LAN Player Companion)
 
+const isRuUi = () => (typeof document !== 'undefined' && document.documentElement?.lang === 'ru')
+  || (typeof localStorage !== 'undefined' && localStorage.getItem('skazitel-lang') === 'ru');
+const B = (ru, en) => (isRuUi() ? ru : en);
+
 const TERRAIN_META = {
   wall: { label: 'Стена', icon: '🧱', cls: 'tb-ter-wall' },
   stone: { label: 'Камень', icon: '🪨', cls: 'tb-ter-stone' },
@@ -212,9 +216,9 @@ export function renderTabletopBoard(container, opts = {}) {
   if (!map) {
     container.innerHTML = `<div class="tb-empty">
       <div class="tb-empty-emblem">🧭</div>
-      <h4>Поле стола и карта мира пусты</h4>
-      <p>Попросите Мастера описать локацию, включите бой или сгенерируйте новую карту одной кнопкой.</p>
-      ${opts.onGenerateMap ? `<button type="button" class="primary" data-tb-action="generate-map">🗺️ Сгенерировать карту сцены</button>` : ''}
+      <h4>${B('Поле стола и карта мира пусты', 'Tabletop board is empty')}</h4>
+      <p>${B('Попросите Мастера описать локацию, включите бой или сгенерируйте новую карту одной кнопкой.', 'Ask the DM to describe the scene, start combat, or generate a fresh tactical map.')}</p>
+      ${opts.onGenerateMap ? `<button type="button" class="primary" data-tb-action="generate-map">🗺️ ${B('Сгенерировать карту сцены', 'Generate Scene Map')}</button>` : ''}
     </div>`;
     container.querySelector('[data-tb-action="generate-map"]')?.addEventListener('click', () => opts.onGenerateMap?.());
     return;
@@ -224,7 +228,7 @@ export function renderTabletopBoard(container, opts = {}) {
   const w = Math.max(4, Math.min(28, Number(map.width) || 12));
   const h = Math.max(4, Math.min(22, Number(map.height) || 8));
   const scaleFeet = Number(map.scaleFeet) || (world ? 5 : 5);
-  const unitLabel = world ? 'миль' : 'фт';
+  const unitLabel = world ? B('миль', 'mi') : B('фт', 'ft');
   const unitStep = world ? Math.max(1, Number(map.scaleMiles) || 5) : scaleFeet;
   const availW = Math.max(280, (container.clientWidth || (interactive ? 680 : 480)) - 48);
   const hudBody = container.closest?.('.hud-body');
@@ -261,16 +265,16 @@ export function renderTabletopBoard(container, opts = {}) {
   let toolbarHtml = '';
   if (interactive) {
     const fogBtn = map.fogOfWar
-      ? `<button type="button" class="tb-tool-btn ${local.tool === 'fog' ? 'active' : ''}" data-tb-tool="fog" title="Кисть тумана войны: кликайте по клеткам">🌫️ Туман</button>`
+      ? `<button type="button" class="tb-tool-btn ${local.tool === 'fog' ? 'active' : ''}" data-tb-tool="fog" title="${B('Кисть тумана войны: кликайте по клеткам', 'Fog brush: click cells')}">🌫️ ${B('Туман', 'Fog')}</button>`
       : '';
-    toolbarHtml = `<div class="tb-toolbar" role="toolbar" aria-label="Инструменты игрового поля">
+    toolbarHtml = `<div class="tb-toolbar" role="toolbar" aria-label="${B('Инструменты игрового поля', 'Tabletop board tools')}">
       <div class="tb-tool-group">
-        <button type="button" class="tb-tool-btn ${local.tool === 'move' ? 'active' : ''}" data-tb-tool="move" title="Выбирать и перетаскивать фигурки">🖐️ Фигурки</button>
-        <button type="button" class="tb-tool-btn ${local.tool === 'ruler' ? 'active' : ''}" data-tb-tool="ruler" title="Измерить дистанцию в футах/милях">📏 Линейка</button>
-        <button type="button" class="tb-tool-btn ${local.tool === 'aoe' ? 'active' : ''}" data-tb-tool="aoe" title="Шаблоны заклинаний (Сфера, Конус, Линия)">🔥 Заклинания</button>
+        <button type="button" class="tb-tool-btn ${local.tool === 'move' ? 'active' : ''}" data-tb-tool="move" title="${B('Выбирать и перетаскивать фигурки', 'Select and drag tokens')}">🖐️ ${B('Фигурки', 'Tokens')}</button>
+        <button type="button" class="tb-tool-btn ${local.tool === 'ruler' ? 'active' : ''}" data-tb-tool="ruler" title="${B('Измерить дистанцию в футах/милях', 'Measure distance in ft/mi')}">📏 ${B('Линейка', 'Ruler')}</button>
+        <button type="button" class="tb-tool-btn ${local.tool === 'aoe' ? 'active' : ''}" data-tb-tool="aoe" title="${B('Шаблоны заклинаний (Сфера, Конус, Линия)', 'Spell AoE templates (Sphere, Cone, Line)')}">🔥 ${B('Заклинания', 'Spells')}</button>
         ${fogBtn}
-        <button type="button" class="tb-tool-btn ${local.tool === 'terrain' ? 'active' : ''}" data-tb-tool="terrain" title="Расставить стены, лес, воду, огонь">⛰️ Ландшафт</button>
-        <button type="button" class="tb-tool-btn ${local.tool === 'add' ? 'active' : ''}" data-tb-tool="add" title="Поставить новую фигурку на стол">＋ Фигурка</button>
+        <button type="button" class="tb-tool-btn ${local.tool === 'terrain' ? 'active' : ''}" data-tb-tool="terrain" title="${B('Расставить стены, лес, воду, огонь', 'Paint walls, forest, water, fire')}">⛰️ ${B('Ландшафт', 'Terrain')}</button>
+        <button type="button" class="tb-tool-btn ${local.tool === 'add' ? 'active' : ''}" data-tb-tool="add" title="${B('Поставить новую фигурку на стол', 'Place a new token on the board')}">＋ ${B('Фигурка', 'Token')}</button>
       </div>
       ${local.tool === 'aoe' ? `<div class="tb-subbar">
         <select class="tb-sub-select" data-tb-aoe>
@@ -419,8 +423,8 @@ export function renderTabletopBoard(container, opts = {}) {
   container.innerHTML = `<div class="tb-wrapper ${world ? 'is-world' : 'is-tactical'} biome-${esc(biome)}">
     <div class="tb-header-meta">
       <div>
-        <strong class="tb-map-title">${world ? '📜' : '⚔️'} ${esc(map.name || 'Карта стола')}</strong>
-        <span class="tb-map-sub">${world ? 'Региональная карта мира' : 'Тактическое поле'} · ${w}×${h} · 1 кл. = ${unitStep} ${unitLabel}${map.fogOfWar ? ' · 🌫️ Туман' : ''}</span>
+        <strong class="tb-map-title">${world ? '📜' : '⚔️'} ${esc(map.name || B('Карта стола', 'Tabletop Map'))}</strong>
+        <span class="tb-map-sub">${world ? B('Региональная карта мира', 'Regional World Map') : B('Тактическое поле', 'Tactical Grid')} · ${w}×${h} · ${B('1 кл.', '1 sq')} = ${unitStep} ${unitLabel}${map.fogOfWar ? ` · 🌫️ ${B('Туман', 'Fog')}` : ''}</span>
       </div>
       ${rulerBanner}
     </div>
@@ -445,11 +449,11 @@ export function renderTabletopBoard(container, opts = {}) {
     </div>
     ${inspectorHtml}
     <div class="tb-legend">
-      <span><i class="tb-dot tb-dot-hero"></i> Герои</span>
-      <span><i class="tb-dot tb-dot-enemy"></i> Враги</span>
+      <span><i class="tb-dot tb-dot-hero"></i> ${B('Герои', 'Heroes')}</span>
+      <span><i class="tb-dot tb-dot-enemy"></i> ${B('Враги', 'Enemies')}</span>
       <span><i class="tb-dot tb-dot-npc"></i> NPC</span>
-      <span><i class="tb-dot tb-dot-object"></i> Объекты</span>
-      ${world ? `<span><i class="tb-line-sample"></i> Тракт / Река</span>` : ''}
+      <span><i class="tb-dot tb-dot-object"></i> ${B('Объекты', 'Objects')}</span>
+      ${world ? `<span><i class="tb-line-sample"></i> ${B('Тракт / Река', 'Road / River')}</span>` : ''}
     </div>
   </div>`;
 
