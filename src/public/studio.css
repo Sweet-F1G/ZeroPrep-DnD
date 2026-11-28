@@ -1,5 +1,5 @@
 /* ==========================================================================
-   SKAZITEL STUDIO UI v0.9.6 — 13-INCH SPACE-MAXIMIZED ARCHITECTURE
+   SKAZITEL STUDIO UI v0.10.0 — 13-INCH SPACE-MAXIMIZED ARCHITECTURE
    Grounded in Obsidian, Charcoal & Burnished Antique Brass
    ========================================================================== */
 
@@ -850,4 +850,46 @@ body[data-stage="split"] .hud-mini-btn {
   .stage-tab { padding: 4px 8px; font-size: 11.5px; }
   .crumb-brief-btn { max-width: 165px; }
   .ambient-btn #ambientCurrentLabel { display: none; }
+}
+
+/* Hybrid RAG Knowledge Base cards */
+#knowledgeDocList,
+#knowledgeSearchResults {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.knowledge-doc-card,
+.knowledge-hit-card {
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--studio-surface-2);
+  border: 1px solid var(--studio-border);
+  font-size: 12.5px;
+}
+
+.kdc-head,
+.khc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kdc-meta,
+.khc-head small {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--studio-gold);
+}
+
+.knowledge-hit-card p {
+  margin: 5px 0 0;
+  color: var(--studio-ink-muted);
+  line-height: 1.45;
+  white-space: pre-wrap;
 }

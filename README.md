@@ -1,12 +1,14 @@
-# ZeroPrep-DnD · v0.9.6
+# ZeroPrep-DnD · v0.10.0
 
-[Что нового в 0.9.6 / Release notes](RELEASE-0.9.6.md)
+[![CI Tests & AI Evals](https://github.com/Sweet-F1G/ZeroPrep-DnD/actions/workflows/ci.yml/badge.svg)](https://github.com/Sweet-F1G/ZeroPrep-DnD/actions/workflows/ci.yml)
+
+[Что нового в 0.10.0 / Release notes](RELEASE-0.10.0.md)
 
 > **[English](./README.md)** | **[Русский](./README.ru.md)**
 
-A privacy-first, self-hosted AI Dungeon Master for genuine tabletop D&D 2024 & 5e. Cross-platform application for macOS (Apple Silicon) and Windows 10/11, combining cinematic AI narration, a Studio UI designed for 13" screens, a dedicated multi-window Tabletop Board & Knowledge Graph, physical dice resolving, Apple Neural Engine computer vision, low-latency multi-voice streaming TTS, and a zero-install LAN companion for players' smartphones.
+A privacy-first, self-hosted AI Dungeon Master for genuine tabletop D&D 2024 & 5e. Cross-platform application for macOS (Apple Silicon) and Windows 10/11, combining cinematic AI narration, a local-first Hybrid RAG Engine with D&D 2014/2024 SRD + custom rulebook indexing, a Studio UI designed for 13" screens, a dedicated multi-window Tabletop Board & Knowledge Graph, physical dice resolving, Apple Neural Engine computer vision, low-latency multi-voice streaming TTS, and a zero-install LAN companion for players' smartphones.
 
-**Latest Release v0.9.6 (13" Studio UI, Multi-Window VTT Board, Graphify Memory & Hybrid Sol/Terra Routing):** Space-maximized layout with segmented stages (`Chronicle | Board + Chat | Full Board | Graph | ↗ Window`); native secondary OS window `/board` synced over SSE; interactive 2.5D tabletop grid with AoE templates, ruler & antique world maps; associative Graphify-style Knowledge Graph; Hybrid `gpt-6.2-sol` ↔ `gpt-6.1-terra` auto-router; plausibility refusal gate & auto Concentration Con saves. [Read Release Notes](RELEASE-0.9.6.md).
+**Latest Release v0.10.0 (Hybrid RAG, Built-in D&D 2014/2024 SRD, Custom Rulebooks & Reproducible AI Evals):** SQLite incremental campaign auto-RAG (BM25 + Vectors + RRF, `0.0%` GM leak rate); built-in D&D 2014 & 2024 SRD compendium + custom `.md`/`.txt` uploads (`/api/knowledge*`); reproducible offline benchmark harness (`Recall@5: 100.0%`, `MRR@5: 0.9028`); GitHub Actions CI + 160 tests. [Read Release Notes](RELEASE-0.10.0.md).
 
 ---
 
@@ -75,6 +77,37 @@ A privacy-first, self-hosted AI Dungeon Master for genuine tabletop D&D 2024 & 5
 
 ---
 
+## 🏗️ System Architecture & AI Pipeline
+
+```mermaid
+flowchart LR
+  UI["13-inch Studio UI + /board Window + LAN Mobile"] --> API["Local Node 24 Server + Token/LAN Gate"]
+  EV["Apple Neural Engine Vision (On-Device)"] --> API
+  API --> GUARD["Deterministic Rules & Plausibility Guardrails"]
+  API --> STORE["SQLite WAL Store (Atomic Revisions + Backups)"]
+  STORE --> RAG["Hybrid RAG (BM25 + Vector RRF) + SRD 2014/2024 + Custom Docs"]
+  STORE --> GRAPH["Associative Knowledge Graph (RU/EN Stemming + Secret ACL)"]
+  RAG --> CTX["3-Tier Prompt Cache Context"]
+  GRAPH --> CTX
+  GUARD --> CTX
+  CTX --> ROUTER["Hybrid Scene Router (gpt-6.2-sol / gpt-6.1-terra / Gemini 4 / Local)"]
+  ROUTER --> GUARD
+  ROUTER --> TTS["Streaming TTS Prefetch + Multi-Voice Dialogue + Barge-in"]
+```
+
+---
+
+## 📊 Reproducible Offline Evals & Tests
+
+Run anytime locally (`node src/evals/run-evals.mjs` / `node --test src/tests/*.test.mjs`):
+
+- **D&D 2014/2024 SRD + Hybrid RAG Benchmark (12 RU/EN queries):** `Recall@3: 100.0%` · `Recall@5: 100.0%` · `MRR@5: 0.9028` · Avg Query Time `< 3 ms`
+- **GM Secret & Private Whisper Isolation:** `0.0%` leak rate across Hybrid RAG and Multi-Hop Knowledge Graph
+- **Deterministic Rules & Hybrid Router Guardrails:** `100.0%` pass (`Temp HP → Concentration DC`, `2024 Hit Dice recovery`, RU/EN `Plausibility Gate`, `gpt-6.2-sol ↔ gpt-6.1-terra`)
+- **Automated Test Suite:** **160 passing tests** covering gameplay mechanics, SQLite concurrency, Keychain pools, prompt caching, RAG & security.
+
+---
+
 ## 🛡️ Security & Privacy Architecture
 
 * **100% Local Storage:** All campaign journals, character sheets, and maps are stored in local SQLite databases in `./Saves/`.
@@ -99,7 +132,8 @@ A privacy-first, self-hosted AI Dungeon Master for genuine tabletop D&D 2024 & 5
 ## 📚 Guides & Documentation
 
 - **[Installation & User Guide](INSTALL-GUIDE.md)** — Step-by-step setup, model connection, physical dice rules, and gameplay instructions.
-- **[Release Notes (v0.9.6)](RELEASE-0.9.6.md)** — Highlights of v0.9.6 (13" Studio UI, Separate Board Window, Graphify Memory, Hybrid Sol/Terra Routing & Rules Gate).
+- **[Release Notes (v0.10.0)](RELEASE-0.10.0.md)** — Highlights of v0.10.0 (Hybrid RAG Engine, Built-in D&D 2014/2024 SRD, Custom Rulebooks, AI Evals & CI).
+- **[Previous Release (v0.9.6)](RELEASE-0.9.6.md)** — Studio 13" UI, Multi-Window Board & Knowledge Graph.
 - **[Russian Guide / Инструкция на русском](README.ru.md)** — Полное руководство на русском языке.
 
 ---

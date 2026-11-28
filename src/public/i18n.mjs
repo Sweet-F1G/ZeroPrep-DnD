@@ -12,7 +12,7 @@ export const translations = {
     tableSettings: "Вид и звук",
     tableAppearance: "Оформление стола",
     tableScale: "Масштаб",
-    localApp: "Локальное приложение · v0.9.6",
+    localApp: "Локальное приложение · v0.10.0",
     gameTable: "ИГРОВОЙ СТОЛ",
     newStory: "Новая история",
     sessionCostLabel: "Сессия",
@@ -109,7 +109,7 @@ export const translations = {
     visionOff: "Зрение выкл",
     liveMicBtn: "🎙 Включить микрофон",
     composerPlaceholder: "Что делает ваш герой? Или запишите реплику кнопкой микрофона.",
-    composerHint: "Пробел: нажать — перебить, удерживать — говорить в режиме по кнопке. В текстовом поле пробел вводит текст. ⌘ / Ctrl + Enter — отправить · v0.9.6",
+    composerHint: "Пробел: нажать — перебить, удерживать — говорить в режиме по кнопке. В текстовом поле пробел вводит текст. ⌘ / Ctrl + Enter — отправить · v0.10.0",
     spaceKey: "ПРОБЕЛ",
 
     // Dialogs & Tools
@@ -144,7 +144,7 @@ export const translations = {
     tableSettings: "View & sound",
     tableAppearance: "Table appearance",
     tableScale: "Scale",
-    localApp: "Local App · v0.9.6",
+    localApp: "Local App · v0.10.0",
     gameTable: "GAME TABLE",
     newStory: "New Story",
     sessionCostLabel: "Session",
@@ -242,7 +242,7 @@ export const translations = {
     visionOff: "Vision off",
     liveMicBtn: "🎙 Enable Mic",
     composerPlaceholder: "What does your hero do? Or record your line using the mic button.",
-    composerHint: "Space: tap to interrupt, hold to speak in push-to-talk mode. In text area, Space types. ⌘ / Ctrl + Enter — send · v0.9.6",
+    composerHint: "Space: tap to interrupt, hold to speak in push-to-talk mode. In text area, Space types. ⌘ / Ctrl + Enter — send · v0.10.0",
     spaceKey: "SPACE",
 
     // Dialogs & Tools

@@ -9,6 +9,7 @@ import {playSfx, toggleSfx, isSfxEnabled} from '/sfx.mjs';
 import {translations, getLanguage, setLanguage, t, initLanguage, applyTranslations} from '/i18n.mjs';
 import {renderTabletopBoard, isWorldMap} from '/board.mjs';
 import {renderMemoryGraphView} from '/graph-view.mjs';
+import {initKnowledgeUi} from '/knowledge-ui.mjs';
 let whisperMode=false, activeMapId=null, memoryGraphCache={key:'',graph:null};
 let activeSpeechRequest=null;
 let deliveryPlaying=false,refreshJob=null;
@@ -907,6 +908,7 @@ $('rollLoot').onclick=async()=>{if(await tableActions([{type:'loot.roll',table:$
 $('lootList').onclick=async e=>{const b=e.target.closest('[data-claim-loot]');if(b&&await tableActions([{type:'loot.claim',lootId:b.dataset.claimLoot}]))renderInventory();};
 async function searchHistory(){try{const d=await api('archive?id='+encodeURIComponent(activeId)+'&q='+encodeURIComponent($('archiveQuery').value));$('archiveResults').innerHTML=d.results.length?d.results.map(e=>`<article class="notebook-card"><small>${esc(e.kind||e.role||'Событие')}</small><p>${esc(e.text)}</p></article>`).join(''):'<p>Ничего не найдено.</p>';}catch(e){toast(e.message);}}
 $('history').onclick=()=>{openTool('historyDialog');searchHistory();};$('archiveForm').onsubmit=e=>{e.preventDefault();searchHistory();};
+initKnowledgeUi({api,getCurrentCampaign:current,getLanguage,toast,openTool});
 let iconCatalog=[];
 const iconDefaults={weapon:'crossed-swords',armor:'round-shield',potion:'potion-ball',food:'meat',tool:'crossed-hammer',treasure:'gem-chain',container:'locked-chest',quest:'scroll-unfurled',other:'backpack'};
 function inventoryIcon(category,name){const hints={меч:'sword',кинжал:'dagger',топор:'axe',лук:'bow',щит:'shield',шлем:'helmet',зелье:'potion',веревка:'rope',верёвка:'rope',кольцо:'ring',книга:'book',свиток:'scroll',камень:'gem',ключ:'key',факел:'torch',рюкзак:'backpack',сундук:'chest',паек:'food',паёк:'food'};const hint=Object.entries(hints).find(([word])=>name.toLowerCase().includes(word))?.[1];if(hint==='rope')return iconCatalog.find(i=>i.id.endsWith('-rope-coil'))?.file;return (hint&&iconCatalog.find(i=>i.tags.includes(hint))||iconCatalog.find(i=>i.id.endsWith('-'+iconDefaults[category]))||iconCatalog.find(i=>i.tags.includes(iconDefaults[category]?.split('-')[0])))?.file;}

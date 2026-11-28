@@ -203,10 +203,13 @@ export async function generate(config,keys,c,observe,onNarration,onFirstSentence
  const isEn = (c?.language === 'en') || (config?.language === 'en');
  const route = resolveSceneRouting(config, c, routingMeta);
  const activeConfig = { ...config, model: route.model, reasoningEffort: route.reasoningEffort, ...(route.routeReason ? { _routeReason: route.routeReason } : {}) };
- const system=buildSystem(c,activeConfig)+'\n\n'+(isEn?fullControlSystemEn:fullControlSystem)+(activeConfig.provider==='openai'?'\n\n'+CACHE_CONTEXT_SYSTEM:''),context=activeConfig.provider==='openai'?cachedCampaignContext(c):campaignContext(c);
+ const ragStore=routingMeta?.ragStore||null;
+ const system=buildSystem(c,activeConfig)+'\n\n'+(isEn?fullControlSystemEn:fullControlSystem)+(activeConfig.provider==='openai'?'\n\n'+CACHE_CONTEXT_SYSTEM:''),context=activeConfig.provider==='openai'?cachedCampaignContext(c,{ragStore}):campaignContext(c,{ragStore});
  let reply=await completeJSON(activeConfig,keys,system,context,observe,'narration',onNarration,onFirstSentence);
  if(typeof reply.recall_query==='string'&&reply.recall_query.trim()){
-  const query=reply.recall_query.slice(0,300),recall={query,events:searchArchive(c,query,10),...(activeConfig.provider==='openai'?{sourceAlreadyInReference:true}:{source:sourcePassages(c.source,query,16000)})};
+  const query=reply.recall_query.slice(0,300);
+  const ragHits=ragStore?ragStore.query({campaignId:c.id,query,edition:(c.edition==='2014'||c.edition==='2024')?c.edition:'both',topK:8,includeGm:true}):null;
+  const recall={query,events:searchArchive(c,query,10),...(ragHits?{rag:ragHits.hits.map(h=>({sourceType:h.sourceType,title:h.title,section:h.section,text:String(h.content||'').slice(0,700)}))}:{}),...(activeConfig.provider==='openai'?{sourceAlreadyInReference:true}:{source:sourcePassages(c.source,query,16000)})};
   reply=await completeJSON(activeConfig,keys,system,{...context,recall},observe,'recall');
   if(reply.recall_query)throw Error('Мастер не нашёл достаточно сведений в архиве. Уточните вопрос или добавьте факт в память.');
  }

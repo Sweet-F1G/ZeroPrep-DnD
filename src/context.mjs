@@ -42,7 +42,7 @@ function tacticalSnapshot(c){
  }
  return {round:view.round??1,turnIndex:idx,activeCombatantId:combatants[idx]?.id||null,combatants,...(lastAttack&&foundStart?{lastAttack}:{} )};
 }
-export function campaignContext(c){
+export function campaignContext(c,{ragStore=null}={}){
  const valid=summaryValid(c),count=valid?c.summary.count:0;
  // Follow the scene, including the master's last question, rather than a bare "yes".
  const query=c.journal.slice(-4).map(e=>e.text).join('\n')||c.dm?.location||c.setting||'';
@@ -55,10 +55,22 @@ export function campaignContext(c){
  dm.boundaries=(c.dm?.boundaries||[]).map(b=>pick(b,['key','kind']));
  const memory=memoryContext(c,query);
  memory.obligations=memory.obligations.map(n=>pick(n,['id','kind','title','text','status','sourceId','actorId','target','deadlineMinutes']));
+ let rag=null;
+ if(ragStore&&typeof ragStore.query==='function'&&query.trim()){
+  const excludeDocIds=new Set((c.journal||[]).slice(-12).map(e=>`camp:${c.id}:journal:${e.id}`));
+  const edition=(c.edition==='2014'||c.edition==='2024')?c.edition:'both';
+  const hit=ragStore.query({campaignId:c.id,query,edition,topK:5,includeGm:true,excludeDocIds});
+  if(hit?.rules?.length||hit?.campaign?.length){
+   rag={
+    rules:hit.rules.slice(0,3).map(r=>({title:r.title,section:r.section,edition:r.edition,text:String(r.content||'').slice(0,650),score:r.score})),
+    campaign:hit.campaign.slice(0,4).map(r=>({sourceType:r.sourceType,title:r.title,section:r.section,text:String(r.content||'').slice(0,550),score:r.score}))
+   };
+  }
+ }
  return {
   maps:c.maps||[],dm,encounter:c.encounter||null,tactical:tacticalSnapshot(c),hints,name:c.name,edition:c.edition||'legacy',persona:c.persona||'realist_dreamer',personaDetails:c.personaDetails||'',visionObservation:c.visionObservation||null,clockMinutes:c.clockMinutes||0,setting:c.setting,
   source:sourcePassages(c.source||'',query,2400),sourceIsExcerpt:(c.source||'').length>2400,
-  memory,inventory:inventoryContext(c,query).map(i=>{const {iconId,...item}=i;return item;}),inventoryIsExcerpt:(c.inventory||[]).length>50,
+  memory,...(rag?{rag}:{}),inventory:inventoryContext(c,query).map(i=>{const {iconId,...item}=i;return item;}),inventoryIsExcerpt:(c.inventory||[]).length>50,
   wallet:c.wallet||{group:0},loot:(c.loot||[]).filter(l=>!l.claimed),actionProposals:c.actionProposals||[],profile:c.profile||null,
   summary:valid?c.summary.text:null,
   characters:c.characters.map(h=>heroContext(h,c,query)),

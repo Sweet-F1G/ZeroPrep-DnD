@@ -20,7 +20,7 @@ fi
 cp -X "$NODE_BIN" "$TASK_APP/Contents/Resources/node"
 install_name_tool -add_rpath /opt/homebrew/lib "$TASK_APP/Contents/Resources/node" 2>/dev/null || true
 install_name_tool -add_rpath /usr/local/lib "$TASK_APP/Contents/Resources/node" 2>/dev/null || true
-for TASK_FILE in server.mjs audio-stream.mjs response-stream.mjs combat.mjs maps.mjs openai-context.mjs cost.mjs progression.mjs dm-state.mjs illustrations.mjs rules.mjs memory.mjs memory-graph.mjs inventory.mjs actions.mjs prompts.mjs scenarios.mjs campaign-store.mjs engine.mjs session-zero.mjs providers.mjs credentials.mjs usage.mjs context.mjs delivery.mjs local-voice.mjs edge-voice.mjs edge-worker.py silero-worker.py vision_helper.py voice_text.py package.json; do
+for TASK_FILE in server.mjs knowledge-routes.mjs rag.mjs srd-compendium.mjs audio-stream.mjs response-stream.mjs combat.mjs maps.mjs openai-context.mjs cost.mjs progression.mjs dm-state.mjs illustrations.mjs rules.mjs memory.mjs memory-graph.mjs inventory.mjs actions.mjs prompts.mjs scenarios.mjs campaign-store.mjs engine.mjs session-zero.mjs providers.mjs credentials.mjs usage.mjs context.mjs delivery.mjs local-voice.mjs edge-voice.mjs edge-worker.py silero-worker.py vision_helper.py voice_text.py package.json; do
   cp -X "$TASK_SRC/$TASK_FILE" "$TASK_APP/Contents/Resources/src/$TASK_FILE"
 done
 cp -RX "$TASK_SRC/public" "$TASK_APP/Contents/Resources/src/"
@@ -53,8 +53,8 @@ cat > "$TASK_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Сказитель</string>
 <key>CFBundleDisplayName</key><string>Сказитель</string>
 <key>CFBundleIconFile</key><string>Skazitel.icns</string>
-<key>CFBundleVersion</key><string>26</string>
-<key>CFBundleShortVersionString</key><string>0.9.6</string>
+<key>CFBundleVersion</key><string>27</string>
+<key>CFBundleShortVersionString</key><string>0.10.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSCameraUsageDescription</key><string>Мастер наблюдает за эмоциями, взглядами и вовлечённостью игроков за столом.</string>

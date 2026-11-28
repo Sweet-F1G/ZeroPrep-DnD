@@ -16,6 +16,7 @@ import {fileURLToPath} from 'node:url';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {queueIllustration,checkIllustration,imageFingerprint,saveOpenAIImage} from './illustrations.mjs';
 import {createCampaignStore} from './campaign-store.mjs';
+import {handleKnowledgeRoute} from './knowledge-routes.mjs';
 import {applyActions,approveAction,localCommand,proposeActions,playerSpeech} from './actions.mjs';
 import {memoryRecord,searchArchive,operationHash,remember} from './memory.mjs';
 import {buildCampaignGraph} from './memory-graph.mjs';
@@ -732,8 +733,9 @@ const serverHandler=async(req,res)=>{
     }finally{busy.delete(original.id);}
    }
    if(!isLoopback(req)||req.headers['x-app-token']!==token)return json(res,{error:'Нужна локальная сессия приложения'},403);
-  if(req.method==='GET'&&url.pathname==='/api/state')return json(res,state());
-  if(req.method==='GET'&&url.pathname==='/api/archive'){const c=campaigns.find(x=>x.id===url.searchParams.get('id'));if(!c)throw Error('Кампания не найдена');const query=(url.searchParams.get('q')||'').slice(0,300);return json(res,{results:query?searchArchive({...c,dm:publicDM(c.dm)},query,20):c.journal.slice(-100),indexed:campaignStore.search(c.id,query)});}
+   if(req.method==='GET'&&url.pathname==='/api/state')return json(res,state());
+   if(req.method==='GET'&&url.pathname==='/api/archive'){const c=campaigns.find(x=>x.id===url.searchParams.get('id'));if(!c)throw Error('Кампания не найдена');const query=(url.searchParams.get('q')||'').slice(0,300);const ragHits=query&&campaignStore.rag?campaignStore.rag.query({campaignId:c.id,query,edition:(c.edition==='2014'||c.edition==='2024')?c.edition:'both',topK:8,includeGm:false}).hits:[];return json(res,{results:query?searchArchive({...c,dm:publicDM(c.dm)},query,20):c.journal.slice(-100),indexed:campaignStore.search(c.id,query),rag:ragHits});}
+   if(await handleKnowledgeRoute(req,res,url,{campaignStore,campaigns,config,keys,body,json}))return;
   if(req.method==='GET'&&url.pathname==='/api/voice-latency')return json(res,{recent:voiceLatencies});
   if(req.method==='GET'&&url.pathname==='/api/usage')return json(res,{...usageStore.report(),error:usageError});
   if(req.method==='GET'&&url.pathname==='/api/export') {const c=campaigns.find(x=>x.id===url.searchParams.get('id'));if(!c)throw Error('Кампания не найдена');return json(res,{format:'skazitel-v1',campaign:c});}
@@ -1186,7 +1188,7 @@ updateReactionClock(c,b);}
     const prepareFirst=text=>{const first=narrationParts(text)[0];if(first)audioStreams.prepare(first,audioScope(first));};
     const voiceDelivery=Boolean(b.voiceDelivery)&&!isWhisper;
     const speechCallback=voiceDelivery&&(config.ttsProvider==='openai'||config.ttsProvider==='edge'||config.ttsProvider==='elevenlabs')?prepareFirst:undefined;
-    const reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,b,roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback,{roll,isWhisper});
+    const reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,b,roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback,{roll,isWhisper,ragStore:campaignStore.rag});
     if(isWhisper&&reply?.narration&&!/^🤫 \[Шёпотом /.test(reply.narration)){
      reply.narration=`🤫 [Шёпотом для ${whisperHero?.name||'героя'}]: `+reply.narration;
     }

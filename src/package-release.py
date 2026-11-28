@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / 'dist'
-VERSION = 'v0.9.6'
+VERSION = 'v0.10.0'
 
 # Do not label an old app bundle as a new release. Build it first, then package.
 app_src = ROOT / 'Skazitel.app'
@@ -48,7 +48,7 @@ shutil.copy2(ROOT / 'Start-Windows.bat', win_stage / 'Start-Windows.bat')
 shutil.copy2(ROOT / 'Start-Windows.ps1', win_stage / 'Start-Windows.ps1')
 
 # Copy documentation
-for doc in ['README.md', 'README.ru.md', 'INSTALL-GUIDE.md', 'RELEASE-0.9.6.md', 'CAMPAIGN-IDEAS.md', 'DM-RESPONSIBILITIES.md']:
+for doc in ['README.md', 'README.ru.md', 'INSTALL-GUIDE.md', 'RELEASE-0.10.0.md', 'CAMPAIGN-IDEAS.md', 'DM-RESPONSIBILITIES.md']:
     doc_path = ROOT / doc
     if doc_path.exists():
         shutil.copy2(doc_path, win_stage / doc)
@@ -111,7 +111,7 @@ if start_cmd.exists():
     os.chmod(mac_stage / 'Start-browser.command', 0o755)
 
 # Copy documentation
-for doc in ['README.md', 'README.ru.md', 'INSTALL-GUIDE.md', 'RELEASE-0.9.6.md', 'CAMPAIGN-IDEAS.md', 'DM-RESPONSIBILITIES.md']:
+for doc in ['README.md', 'README.ru.md', 'INSTALL-GUIDE.md', 'RELEASE-0.10.0.md', 'CAMPAIGN-IDEAS.md', 'DM-RESPONSIBILITIES.md']:
     doc_path = ROOT / doc
     if doc_path.exists():
         shutil.copy2(doc_path, mac_stage / doc)

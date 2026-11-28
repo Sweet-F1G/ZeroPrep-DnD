@@ -26,8 +26,8 @@
 ### 2. How to Launch
 
 #### 📦 Method A: From Release Binary (.zip)
-- **macOS:** Download `Skazitel-v0.9.6-macOS-AppleSilicon.zip` (or build locally via `./src/build-mac.sh`), unzip, and launch `Skazitel.app` (or run `./Start-browser.command`).
-- **Windows:** Download `Skazitel-v0.9.6-Windows.zip` from [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), unzip, and double-click `Start-Windows.bat` (requires [Node.js 24+](https://nodejs.org/)).
+- **macOS:** Download `Skazitel-v0.10.0-macOS-AppleSilicon.zip` (or build locally via `./src/build-mac.sh`), unzip, and launch `Skazitel.app` (or run `./Start-browser.command`).
+- **Windows:** Download `Skazitel-v0.10.0-Windows.zip` from [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), unzip, and double-click `Start-Windows.bat` (requires [Node.js 24+](https://nodejs.org/)).
 
 #### 💻 Method B: Directly from Cloned Repository (`git clone`)
 1. Clone the repository:
@@ -106,8 +106,8 @@
 ### 2. Запуск приложения
 
 #### 📦 Способ А: Из архива релиза (.zip)
-- **macOS:** Скачайте `Skazitel-v0.9.6-macOS-AppleSilicon.zip` (или соберите локально через `./src/build-mac.sh`), распакуйте и запустите `Skazitel.app` (или скрипт `./Start-browser.command`).
-- **Windows:** Скачайте `Skazitel-v0.9.6-Windows.zip` со страницы [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), распакуйте и запустите `Start-Windows.bat` (требуется [Node.js 24+](https://nodejs.org/)).
+- **macOS:** Скачайте `Skazitel-v0.10.0-macOS-AppleSilicon.zip` (или соберите локально через `./src/build-mac.sh`), распакуйте и запустите `Skazitel.app` (или скрипт `./Start-browser.command`).
+- **Windows:** Скачайте `Skazitel-v0.10.0-Windows.zip` со страницы [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), распакуйте и запустите `Start-Windows.bat` (требуется [Node.js 24+](https://nodejs.org/)).
 
 #### 💻 Способ Б: Напрямую из клонированного репозитория (`git clone`)
 1. Склонируйте репозиторий:
