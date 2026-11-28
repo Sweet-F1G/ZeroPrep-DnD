@@ -1,7 +1,7 @@
 import {mapAction} from './maps.mjs';
 import {progressionAction,recordHero,heroRecords} from './progression.mjs';import {dmAction} from './dm-state.mjs';
-import {randomUUID} from 'node:crypto';import {useResource,rest,advanceTime,resource,sheet,integer} from './rules.mjs';import {remember,changeMemoryStatus,checkDeadlines,operationHash} from './memory.mjs';import {inventoryAction,rollLoot,claimLoot,validateInventory} from './inventory.mjs';
-const types=['map.update','map.remove','item.update','feature.remove','spell.remove','resource.remove','training.grant','progression.award','progression.configure','progression.levelup','hero.record','hero.create','hero.delete','session.complete','feature.learn','spell.learn','dm.configure','world.update','scene.update','boundary.start','encounter.end','resource.configure','sheet.patch','memory.add','memory.status','resource.use','resource.add','rest','time.advance','item.add','item.consume','item.transfer','item.equip','item.store','item.buy','wallet.change','loot.roll','loot.claim'];
+import {randomUUID} from 'node:crypto';import {useResource,restoreResource,rest,advanceTime,resource,sheet,integer} from './rules.mjs';import {remember,changeMemoryStatus,checkDeadlines,operationHash} from './memory.mjs';import {inventoryAction,rollLoot,claimLoot,validateInventory} from './inventory.mjs';
+const types=['map.update','map.remove','item.update','feature.remove','spell.remove','resource.remove','training.grant','progression.award','progression.configure','progression.levelup','hero.record','hero.create','hero.delete','session.complete','feature.learn','spell.learn','dm.configure','world.update','scene.update','boundary.start','encounter.end','resource.configure','sheet.patch','memory.add','memory.status','resource.use','resource.restore','resource.add','rest','time.advance','item.add','item.consume','item.transfer','item.equip','item.store','item.buy','wallet.change','loot.roll','loot.claim'];
 export function executeAction(c,action,sourceId){
  if(!action||!types.includes(action.type))throw Error('Неизвестное игровое действие');let text;
  if(action.type.startsWith('map.'))text=mapAction(c,action);
@@ -44,6 +44,7 @@ export function executeAction(c,action,sourceId){
  else if(action.type==='memory.add')text=remember(c,action.note||{},sourceId);
  else if(action.type==='memory.status')text=changeMemoryStatus(c,action,sourceId);
  else if(action.type==='resource.use')text=useResource(c,action);
+ else if(action.type==='resource.restore')text=restoreResource(c,action);
  else if(action.type==='resource.add'){const h=c.characters.find(h=>h.id===action.characterId);if(!h)throw Error('Герой не найден');h.resources??=[];if(h.resources.length>=100)throw Error('Слишком много ресурсов');const r=resource(action.resource);if(h.resources.some(x=>x.id===r.id))throw Error('Ресурс уже существует');h.resources.push(r);text=`${h.name}: добавлен ресурс ${r.name}`;}
  else if(action.type==='rest')text=rest(c,action.kind,action.characterId);
  else if(action.type==='time.advance'){advanceTime(c,action.minutes);text=`Прошло ${action.minutes} игровых минут`;}

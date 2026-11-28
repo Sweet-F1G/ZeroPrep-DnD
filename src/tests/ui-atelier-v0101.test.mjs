@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { makeCampaign } from '../engine.mjs';
+import { applyActions } from '../actions.mjs';
+import { cachedCampaignContext } from '../openai-context.mjs';
 
 const SRC_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -80,4 +83,36 @@ test('v0.10.1 macOS Vision priority & live server UI assets respond 200', async 
     assert.equal(vData.ok, true);
     assert.ok(!String(vData.summary || '').includes('mediapipe'), `Unexpected mediapipe fallback on macOS: ${vData.summary}`);
   }
+});
+
+test('v0.10.1 mechanics & token trim: resource.restore works and state omits static character tables / no-op HP ticks', () => {
+  const c = makeCampaign({
+    name: 'Кэш и ресурсы',
+    characters: [{
+      name: 'Теон',
+      resources: [{ id: 'cannon', name: 'Магическая пушка', max: 2, current: 0, recovery: 'longRest' }]
+    }]
+  });
+  c.journal = [
+    { id: 'j0', role: 'user', text: 'Игрок подтвердил операцию с листом, памятью или вещами.' },
+    { id: 'j1', role: 'user', text: '❤️ Теон: ОЗ 20 → 21 (+1)' },
+    { id: 'j2', role: 'user', text: '❤️ Теон: ОЗ 21 → 23 (+2)' },
+    { id: 'j3', role: 'user', text: '❤️ Теон: ОЗ 23 → 23 (0)' },
+    { id: 'j4', role: 'assistant', text: 'Пушка заряжена.' }
+  ];
+  const hId = c.characters[0].id;
+  const msgs = applyActions(c, [{ type: 'resource.restore', characterId: hId, resourceId: 'cannon', amount: 1 }], 's1');
+  assert.equal(c.characters[0].resources[0].current, 1);
+  assert.match(msgs[0], /\+1, осталось 1\/2/);
+
+  applyActions(c, [{ type: 'resource.restore', characterId: hId, resourceId: 'cannon', toMax: true }], 's2');
+  assert.equal(c.characters[0].resources[0].current, 2);
+
+  const ctx = cachedCampaignContext(c);
+  assert.ok(ctx.reference.characters[0].abilityScores);
+  assert.ok(ctx.reference.characters[0].bonuses);
+  assert.equal(ctx.state.characters[0].abilityScores, undefined);
+  assert.equal(ctx.state.characters[0].bonuses, undefined);
+  assert.ok(!ctx.state.journal.some(e => String(e.text).includes('Игрок подтвердил')));
+  assert.ok(ctx.state.journal.some(e => String(e.text).includes('ОЗ 20 → 23')));
 });

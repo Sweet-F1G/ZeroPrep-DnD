@@ -100,7 +100,8 @@ export const diceSystem=`=======================================================
 
 4. КОМАНДЫ ДВИЖКУ ("actions"):
    - Массив до 25 операций, синхронизирующих состояние игры. Каждая операция обязана содержать "commit": "resolved". Доступные типы операций (type):
-     * sheet.patch: изменение характеристик, КД, временных и текущих HP, ячеек заклинаний, наложение/снятие состояний (отравлен, ослеплён и др.).
+     * sheet.patch: изменение характеристик, КД, временных и текущих HP, наложение/снятие состояний (отравлен, ослеплён и др.), концентрации. Не передавай сюда resources или spells!
+     * resource.use / resource.restore: трата или восстановление зарядов ресурсов и ячеек заклинаний ({"type":"resource.restore","characterId":"id","resourceId":"id_ресурса","amount":1,"commit":"resolved","reason":"причина"}).
      * item.add, item.consume, item.equip, item.transfer: управление инвентарём, лутом, зельями и экипировкой.
      * wallet.change: изменение баланса монет через поле deltaCp (в медных монетах).
      * hero.create: создание нового персонажа под текущий сеттинг.
@@ -249,6 +250,7 @@ export const protocolSystemEn=`Return strictly valid JSON without markdown wrapp
 {"type":"hero.record","characterId":"id","patch":{"bio":{"player":"Alex","species":"Human","background":"Street Urchin","languages":["Common","Thieves Cant"],"tools":["Thieves Tools"],"speed":30,"appearance":"appearance","goals":"goals"}},"commit":"resolved","reason":"Biography and origin"};
 {"type":"feature.learn","characterId":"id","entry":{"name":"Sneak Attack (1d6)","description":"+1d6 damage once per turn with finesse/ranged weapon on advantage or nearby ally","source":"D&D 2024","kind":"class","level":1},"commit":"resolved","reason":"Level 1 feature"};
 {"type":"resource.add","characterId":"id","resource":{"name":"Sneak Attack","max":1,"current":1,"recovery":"turn","resetOn":"turn","recoverAmount":1,"description":"Once per turn on qualifying attack"},"commit":"resolved","reason":"Sneak attack tracker"};
+{"type":"resource.restore","characterId":"id","resourceId":"exact id","amount":1,"commit":"resolved","reason":"Restore spent resource or slot (never put resources in sheet.patch)"};
 {"type":"item.add","item":{"name":"Rapier","category":"weapon","quantity":1,"ownerId":"id","carrierId":"id","equipped":true,"description":"Finesse weapon: 1d8+3 piercing"},"commit":"resolved","reason":"Starting equipment"};
 {"type":"item.equip","itemId":"id","equipped":true,"commit":"resolved","reason":"Equip weapon/armor"};
 {"type":"wallet.change","ownerId":"id","deltaCp":1500,"commit":"resolved","reason":"Starting gold or reward"};

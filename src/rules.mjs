@@ -57,6 +57,14 @@ export function useResource(c,{characterId,resourceId,amount=1}){
  r.current-=amount;if(r.recovery==='gameTime'&&r.readyAt===null)r.readyAt=(c.clockMinutes||0)+r.minutes;
  return `${h.name}: ${r.name} −${amount}, осталось ${r.current}/${r.max}`;
 }
+export function restoreResource(c,{characterId,resourceId,amount=1,toMax=false}){
+ const h=c.characters.find(h=>h.id===characterId),r=h?.resources?.find(r=>r.id===resourceId);if(!r)throw Error('Способность/ресурс не найдены в листе');
+ const before=r.current??0;
+ if(toMax){r.current=r.max;}else{integer(amount,1,999,'Восстановление');r.current=Math.min(r.max,before+amount);}
+ if(r.current>=r.max)r.readyAt=null;
+ const gained=r.current-before;
+ return `${h.name}: ${r.name} +${gained}, осталось ${r.current}/${r.max}`;
+}
 export function advanceTime(c,minutes){integer(minutes,1,525600,'Минуты');c.clockMinutes=(c.clockMinutes||0)+minutes;for(const h of c.characters)for(const r of h.resources||[])if(r.recovery==='gameTime'&&r.minutes>0&&r.readyAt!==null&&r.readyAt<=c.clockMinutes){const cycles=1+Math.floor((c.clockMinutes-r.readyAt)/r.minutes);r.current=Math.min(r.max,r.current+cycles*r.recoverAmount);r.readyAt=r.current<r.max?r.readyAt+cycles*r.minutes:null;}}
 export function rest(c,kind,characterId){
  if(!['short','long'].includes(kind))throw Error('Неизвестный отдых');if(c.pending||c.reaction||c.encounter?.active)throw Error('Нельзя отдыхать, пока не разрешён бросок, угроза или бой');

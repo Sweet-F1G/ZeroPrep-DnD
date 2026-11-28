@@ -42,6 +42,48 @@ function tacticalSnapshot(c){
  }
  return {round:view.round??1,turnIndex:idx,activeCombatantId:combatants[idx]?.id||null,combatants,...(lastAttack&&foundStart?{lastAttack}:{} )};
 }
+function compactJournalForPrompt(entries){
+ const lastAssistantIdx=entries.findLastIndex(e=>e.role==='assistant');
+ const result=[];
+ let hpStart=null,hpLast=null,hpHero=null;
+ const flushHp=()=>{
+  if(hpHero!==null){
+   if(hpStart!==hpLast)result.push({role:'system',text:`♥ ${hpHero}: ОЗ ${hpStart} → ${hpLast}`});
+   hpStart=hpLast=hpHero=null;
+  }
+ };
+ entries.forEach((e,idx)=>{
+  const text=String(e?.text||'');
+  if(e.role==='user'&&text==='Игрок подтвердил операцию с листом, памятью или вещами.')return;
+  const hpMatch=text.match(/^(?:❤️|♥)?\s*([^:\n]{1,40}):\s*(?:ОЗ|HP)\s+(\d+)\s*(?:→|->)\s*(\d+)/iu);
+  if(hpMatch){
+   const hero=hpMatch[1].trim(),from=Number(hpMatch[2]),to=Number(hpMatch[3]);
+   if(from===to)return;
+   if(hpHero===hero){hpLast=to;}
+   else{flushHp();hpHero=hero;hpStart=from;hpLast=to;}
+   return;
+  }
+  flushHp();
+  const item=pick(e,['id','role','text','tacticalHints','isWhisper','characterId','characterName']);
+  if(item.tacticalHints&&idx<lastAssistantIdx-2)delete item.tacticalHints;
+  result.push(item);
+ });
+ flushHp();
+ return result;
+}
+function compactMapsForPrompt(c){
+ const maps=c.maps||[];
+ if(!maps.length)return [];
+ const inCombat=Boolean(c.encounter?.active||c.initiative?.active);
+ return maps.map((m,i)=>{
+  const isLatest=i===maps.length-1;
+  if(!inCombat&&(!isLatest||m.kind==='world')){
+   const {terrain,fogOfWar,revealedCells,...summary}=m;
+   return summary;
+  }
+  return m;
+ });
+}
 export function campaignContext(c,{ragStore=null}={}){
  const valid=summaryValid(c),count=valid?c.summary.count:0;
  // Follow the scene, including the master's last question, rather than a bare "yes".
@@ -68,7 +110,7 @@ export function campaignContext(c,{ragStore=null}={}){
   }
  }
  return {
-  maps:c.maps||[],dm,encounter:c.encounter||null,tactical:tacticalSnapshot(c),hints,name:c.name,edition:c.edition||'legacy',persona:c.persona||'realist_dreamer',personaDetails:c.personaDetails||'',visionObservation:c.visionObservation||null,clockMinutes:c.clockMinutes||0,setting:c.setting,
+  maps:compactMapsForPrompt(c),dm,encounter:c.encounter||null,tactical:tacticalSnapshot(c),hints,name:c.name,edition:c.edition||'legacy',persona:c.persona||'realist_dreamer',personaDetails:c.personaDetails||'',visionObservation:c.visionObservation||null,clockMinutes:c.clockMinutes||0,setting:c.setting,
   source:sourcePassages(c.source||'',query,2400),sourceIsExcerpt:(c.source||'').length>2400,
   memory,...(rag?{rag}:{}),inventory:inventoryContext(c,query).map(i=>{const {iconId,...item}=i;return item;}),inventoryIsExcerpt:(c.inventory||[]).length>50,
   wallet:c.wallet||{group:0},loot:(c.loot||[]).filter(l=>!l.claimed),actionProposals:c.actionProposals||[],profile:c.profile||null,
@@ -76,7 +118,7 @@ export function campaignContext(c,{ragStore=null}={}){
   characters:c.characters.map(h=>heroContext(h,c,query)),
   pending:c.pending,proposals:c.proposals,reaction:c.reaction||null,
   rolls:(c.rolls||[]).slice(-8).map(r=>pick(r,['character','title','rollType','ability','difficulty','total','natural','outcome','reason'])),
-  journal:c.journal.slice(count).map(e=>pick(e,['id','role','text','tacticalHints','isWhisper','characterId','characterName']))
+  journal:compactJournalForPrompt(c.journal.slice(count))
  };
 }
 export function summaryPlan(c,manual=false){

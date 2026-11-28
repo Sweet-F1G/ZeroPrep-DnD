@@ -898,6 +898,33 @@ body[data-stage="diary"] #tacticalHud {
   margin-top: 2px;
 }
 
+.pip-chip-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+}
+
+.pip-restore-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0 !important;
+  border-radius: 6px !important;
+  border: 1px solid var(--studio-border-strong) !important;
+  background: var(--studio-gold-soft) !important;
+  color: var(--studio-gold) !important;
+  font-size: 12px !important;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pip-restore-btn:hover {
+  background: var(--studio-gold) !important;
+  color: #14110b !important;
+}
+
 .hero-pip-btn {
   display: inline-flex;
   align-items: center;
@@ -919,7 +946,7 @@ body[data-stage="diary"] #tacticalHud {
 }
 
 .hero-pip-btn:disabled {
-  opacity: 0.48;
+  opacity: 0.62;
   cursor: default;
 }
 
@@ -928,7 +955,7 @@ body[data-stage="diary"] #tacticalHud {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 150px;
+  max-width: 185px;
 }
 
 .pip-dots {
