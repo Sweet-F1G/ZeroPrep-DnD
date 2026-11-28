@@ -26,8 +26,8 @@
 ### 2. How to Launch
 
 #### 📦 Method A: From Release Binary (.zip)
-- **macOS:** Download `ZeroPrep-DnD-v0.9.5-macOS-AppleSilicon.zip` from [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), unzip, and launch `Skazitel.app` (or run `./Start-browser.command`).
-- **Windows:** Download `ZeroPrep-DnD-v0.9.5-Windows.zip` from [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), unzip, and double-click `Start-Windows.bat` (requires [Node.js 24+](https://nodejs.org/)).
+- **macOS:** Download `Skazitel-v0.9.6-macOS-AppleSilicon.zip` (or build locally via `./src/build-mac.sh`), unzip, and launch `Skazitel.app` (or run `./Start-browser.command`).
+- **Windows:** Download `Skazitel-v0.9.6-Windows.zip` from [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), unzip, and double-click `Start-Windows.bat` (requires [Node.js 24+](https://nodejs.org/)).
 
 #### 💻 Method B: Directly from Cloned Repository (`git clone`)
 1. Clone the repository:
@@ -69,8 +69,8 @@
    - Roll real physical dice at your table and speak the result (e.g. *"natural 18"* or *"15 on the die"*).
 2. **👁️ Table Vision (Apple Neural Engine):**
    - On macOS, click the eye icon 👁️ in the composer bar to open the Vision HUD preview. The DM automatically perceives player headcount, attention, laughter, and smartphone distraction locally with zero cloud tokens.
-3. **Tactical Map Window:**
-   - Press the **`M`** key to toggle the Apple HIG floating tactical map. Drag the window by its glass header, resize with the corner grip, minimize to a pill badge 🟡, or dock it into the table with `◧ Dock`.
+3. **Tactical Board & Separate Window:**
+   - Use the top segmented bar (**`Chronicle | Board + Chat | Full Board | Graph | ↗ Window`**) or press **`M`** to toggle the interactive tactical board & memory graph. Click **`↗ Window`** to pop the board & graph out into its own synchronized OS/browser window (`/board`).
 4. **Mobile LAN Companion for Players:**
    - Click the **`📱 Players (LAN)`** button in the top navigation bar;
    - Players at the table scan the QR code with their smartphones to open their personal character sheets, track HP, and manage inventory in real time without installing any apps.
@@ -106,8 +106,8 @@
 ### 2. Запуск приложения
 
 #### 📦 Способ А: Из архива релиза (.zip)
-- **macOS:** Скачайте `ZeroPrep-DnD-v0.9.5-macOS-AppleSilicon.zip` со страницы [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), распакуйте и запустите `Skazitel.app` (или скрипт `./Start-browser.command`).
-- **Windows:** Скачайте `ZeroPrep-DnD-v0.9.5-Windows.zip` со страницы [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), распакуйте и запустите `Start-Windows.bat` (требуется [Node.js 24+](https://nodejs.org/)).
+- **macOS:** Скачайте `Skazitel-v0.9.6-macOS-AppleSilicon.zip` (или соберите локально через `./src/build-mac.sh`), распакуйте и запустите `Skazitel.app` (или скрипт `./Start-browser.command`).
+- **Windows:** Скачайте `Skazitel-v0.9.6-Windows.zip` со страницы [GitHub Releases](https://github.com/Sweet-F1G/ZeroPrep-DnD/releases), распакуйте и запустите `Start-Windows.bat` (требуется [Node.js 24+](https://nodejs.org/)).
 
 #### 💻 Способ Б: Напрямую из клонированного репозитория (`git clone`)
 1. Склонируйте репозиторий:
@@ -149,8 +149,8 @@
    - При бросках кубиков бросайте настоящие физические кости и назовите число вслух (например: *«на кубике 15»*).
 2. **👁️ Зрение стола (Apple Neural Engine):**
    - Нажмите на индикатор 👁️ в строке ввода, чтобы открыть HUD предварительного просмотра. Мастер отслеживает количество игроков, эмоции, внимание и залипание в телефоны локально на чипе Mac без расхода токенов.
-3. **Тактическая карта:**
-   - Нажмите клавишу **`M`** (или русскую `ь`) для открытия плавающего тактического окна Apple HIG. Окно можно свободно перетаскивать, менять размер, сворачивать в пилюлю 🟡 или встраивать в стол кнопкой `◧ Встроить`.
+3. **Игровое поле и отдельное окно:**
+   - Переключайте режимы верхней панелью (**`Хроника | Доска + Чат | Вся доска | Граф | ↗ Окно`**) или клавишей **`M`**. Нажмите **`↗ Окно`**, чтобы вынести доску и граф памяти в отдельное синхронизированное окно (`/board`).
 4. **Подключение игроков со смартфонов (LAN Companion):**
    - Нажмите кнопку **`📱 Игроки (LAN)`** в верхней панели;
    - Игроки за столом сканируют QR-код камерой телефона и подключаются к партии без установки приложений.
