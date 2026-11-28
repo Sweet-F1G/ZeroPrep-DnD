@@ -23,8 +23,20 @@ export function sheet(c={}){
  const resources=(Array.isArray(c.resources)?c.resources:[]).slice(0,100).map(resource);if(new Set(resources.map(r=>r.id)).size!==resources.length)throw Error('Повторяющиеся ID ресурсов');
  return {sheetVerified:typeof c.sheetVerified==='boolean'?c.sheetVerified:Number.isInteger(c.level),level,className:String(c.className||'').slice(0,100),bonusMode,abilityScores,training,saveTraining,bonuses,saves,proficiency:pb,resources,tempHp:integer(c.tempHp??0,0,9999,'Временные HP'),conditions:(Array.isArray(c.conditions)?c.conditions:[]).slice(0,20).map(x=>String(x).slice(0,100)),concentration:String(c.concentration||'').slice(0,200),deathSaves:{successes:integer(c.deathSaves?.successes??0,0,3),failures:integer(c.deathSaves?.failures??0,0,3)},hitDice:{size:integer(c.hitDice?.size??8,4,12,'Кость здоровья'),max:integer(c.hitDice?.max??level,1,20),current:integer(c.hitDice?.current??c.hitDice?.max??level,0,c.hitDice?.max??level)},notes:String(c.notes||'').slice(0,3000)};
 }
+export function findHero(c,ref){
+ const list=Array.isArray(c?.characters)?c.characters:[];
+ if(!ref||!list.length)return null;
+ const raw=String(ref).trim(),low=raw.toLowerCase();
+ return list.find(h=>h.id===raw)||list.find(h=>h.id.toLowerCase()===low)||list.find(h=>h.name.toLowerCase()===low)||null;
+}
+export function findResource(h,ref){
+ const list=Array.isArray(h?.resources)?h.resources:[];
+ if(!ref||!list.length)return null;
+ const raw=String(ref).trim(),low=raw.toLowerCase();
+ return list.find(r=>r.id===raw)||list.find(r=>r.id.toLowerCase()===low)||list.find(r=>r.name.toLowerCase()===low)||null;
+}
 export function requestRoll(c,r){
- const h=c.characters.find(h=>h.id===r.characterId);if(!h)throw Error('Модель запросила неизвестного персонажа');
+ const h=findHero(c,r.characterId);if(!h)throw Error('Модель запросила неизвестного персонажа');
  const kind=r.kind||'check';if(!['check','save','death'].includes(kind))throw Error('Этот тип броска ещё не поддерживается');
  const skill=kind==='death'?'constitution':r.skill;
  if(!Object.hasOwn(kind==='save'?abilities:skills,skill))throw Error('Неизвестный навык или спасбросок');
@@ -53,12 +65,12 @@ export function rollResult(c,raw){
  c.rolls.push(event);c.pending=null;return event;
 }
 export function useResource(c,{characterId,resourceId,amount=1}){
- const h=c.characters.find(h=>h.id===characterId),r=h?.resources?.find(r=>r.id===resourceId);if(!r)throw Error('Способность/ресурс не найдены в листе');integer(amount,1,999,'Расход');if(r.current<amount)throw Error(`Недостаточно ресурса «${r.name}»: ${r.current}/${r.max}`);
+ const h=findHero(c,characterId),r=findResource(h,resourceId);if(!r)throw Error('Способность/ресурс не найдены в листе');integer(amount,1,999,'Расход');if(r.current<amount)throw Error(`Недостаточно ресурса «${r.name}»: ${r.current}/${r.max}`);
  r.current-=amount;if(r.recovery==='gameTime'&&r.readyAt===null)r.readyAt=(c.clockMinutes||0)+r.minutes;
  return `${h.name}: ${r.name} −${amount}, осталось ${r.current}/${r.max}`;
 }
 export function restoreResource(c,{characterId,resourceId,amount=1,toMax=false}){
- const h=c.characters.find(h=>h.id===characterId),r=h?.resources?.find(r=>r.id===resourceId);if(!r)throw Error('Способность/ресурс не найдены в листе');
+ const h=findHero(c,characterId),r=findResource(h,resourceId);if(!r)throw Error('Способность/ресурс не найдены в листе');
  const before=r.current??0;
  if(toMax){r.current=r.max;}else{integer(amount,1,999,'Восстановление');r.current=Math.min(r.max,before+amount);}
  if(r.current>=r.max)r.readyAt=null;
@@ -68,7 +80,7 @@ export function restoreResource(c,{characterId,resourceId,amount=1,toMax=false})
 export function advanceTime(c,minutes){integer(minutes,1,525600,'Минуты');c.clockMinutes=(c.clockMinutes||0)+minutes;for(const h of c.characters)for(const r of h.resources||[])if(r.recovery==='gameTime'&&r.minutes>0&&r.readyAt!==null&&r.readyAt<=c.clockMinutes){const cycles=1+Math.floor((c.clockMinutes-r.readyAt)/r.minutes);r.current=Math.min(r.max,r.current+cycles*r.recoverAmount);r.readyAt=r.current<r.max?r.readyAt+cycles*r.minutes:null;}}
 export function rest(c,kind,characterId){
  if(!['short','long'].includes(kind))throw Error('Неизвестный отдых');if(c.pending||c.reaction||c.encounter?.active)throw Error('Нельзя отдыхать, пока не разрешён бросок, угроза или бой');
- const heroes=characterId?c.characters.filter(h=>h.id===characterId):c.characters;if(!heroes.length)throw Error('Не найден герой');
+ const heroes=characterId?[findHero(c,characterId)].filter(Boolean):c.characters;if(!heroes.length)throw Error('Не найден герой');
  for(const h of heroes){if(h.hp<=0)throw Error('Сначала стабилизируйте и вылечите героя');if(kind==='long'&&h.lastLongRestStart!==undefined&&(c.clockMinutes||0)-h.lastLongRestStart<1440)throw Error('Между началами долгого отдыха должно пройти не меньше 24 игровых часов');}
  const start=c.clockMinutes||0;advanceTime(c,kind==='long'?480:60);
  for(const h of heroes){for(const r of h.resources||[]){if(r.recovery==='shortRest'||kind==='long'&&r.recovery==='longRest')r.current=Math.min(r.max,r.current+(kind==='long'?r.max:r.recoverAmount));}

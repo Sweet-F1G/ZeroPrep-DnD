@@ -1,4 +1,4 @@
-import {integer} from './rules.mjs';
+import {integer,findHero} from './rules.mjs';
 const text=(v,n)=>String(v||'').trim().slice(0,n);
 const TERRAIN_TYPES=new Set(['wall','water','deep-water','forest','road','fire','stone','pit','bridge','door','settlement','mountain','ruins','swamp','wood','grass','sand','snow']);
 const BIOMES=new Set(['dungeon','forest','tavern','city','mountains','coast','ruins','overworld','cavern','shelter']);
@@ -23,8 +23,9 @@ export function gameMap(value,c){
  const feetPerCell=integer(value.feetPerCell??5,1,100000);
  if(!Array.isArray(value.tokens||[])||(value.tokens||[]).length>100)throw Error('Не больше 100 маркеров на карте');
  const tokens=(value.tokens||[]).map(t=>{
-  const characterId=t.characterId||null;
-  if(characterId&&!c.characters.some(h=>h.id===characterId))throw Error('Герой маркера не найден');
+  const hero=t.characterId?findHero(c,t.characterId):null;
+  if(t.characterId&&!hero)throw Error('Герой маркера не найден');
+  const characterId=hero?hero.id:null;
   const tid=text(t.id,100);if(!tid)throw Error('Маркер требует id');
   const out={id:tid,label:text(t.label,80),characterId,x:integer(t.x,0,width-1),y:integer(t.y,0,height-1),kind:['hero','enemy','object'].includes(t.kind)?t.kind:'object'};
   if(t.size!==undefined&&[1,2,3].includes(Number(t.size))&&Number(t.size)!==1)out.size=Number(t.size);

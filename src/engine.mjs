@@ -41,18 +41,20 @@ export function acceptReply(c,reply) {
  const entry={id:randomUUID(),role:'assistant',text:reply.narration,at:new Date().toISOString()};
  if(reply.illustration_suggestion){const i=reply.illustration_suggestion;if(typeof i.prompt!=='string'||i.prompt.trim().length<5||i.prompt.length>1500)throw Error('Некорректное описание иллюстрации');const kind=i.kind==='portrait'?'portrait':'scene';if(kind==='portrait'&&!c.characters.some(h=>h.id===i.characterId))throw Error('Неизвестный герой для портрета');entry.illustrationSuggestion={kind,characterId:kind==='portrait'?i.characterId:'',prompt:i.prompt.trim(),reason:String(i.reason||'Этот момент можно проиллюстрировать').slice(0,180)};}
  const draft=structuredClone(c);draft.journal.push(entry);
- const operations=reply.actions||[],automaticTypes=['sheet.patch','hero.record','hero.create','hero.delete','session.complete','feature.learn','feature.remove','spell.learn','spell.remove','training.grant','resource.add','resource.configure','resource.remove','item.add','item.consume','item.transfer','item.equip','item.update','item.store','item.buy','wallet.change','rest','time.advance','memory.add','memory.status','world.update','scene.update','resource.use','boundary.start','encounter.end','progression.award','map.update','map.remove'];
- if(!Array.isArray(operations)||operations.length>25)throw Error('Некорректный список операций');
+ const inSessionZero=Boolean(c.sessionZero&&!c.sessionZero.complete);
+ const maxOperations=inSessionZero?60:25;
+ const operations=reply.actions||[],automaticTypes=['sheet.patch','hero.record','hero.create','hero.delete','session.complete','feature.learn','feature.remove','spell.learn','spell.remove','training.grant','resource.add','resource.configure','resource.remove','item.add','item.consume','item.transfer','item.equip','item.update','item.store','item.buy','wallet.change','rest','time.advance','memory.add','memory.status','world.update','scene.update','resource.use','resource.restore','boundary.start','encounter.end','progression.award','map.update','map.remove'];
+ if(!Array.isArray(operations)||operations.length>maxOperations)throw Error('Некорректный список операций');
  for(const a of operations){
   if(a&&typeof a==='object'){
    if(!a.reason||typeof a.reason!=='string'||!a.reason.trim())a.reason='Действие Мастера';
-   if(['hero.create','hero.delete','session.complete'].includes(a.type)||(c.sessionZero&&!c.sessionZero.complete)){
+   if(['hero.create','hero.delete','session.complete'].includes(a.type)||inSessionZero){
     if(a.commit!=='proposed')a.commit='resolved';
    }
   }
  }
  const actionPriority={'hero.create':1,'hero.delete':2,'session.complete':3,'sheet.patch':4,'hero.record':4,'feature.learn':4,'spell.learn':4,'training.grant':4,'resource.add':4,'resource.configure':4,'item.add':5,'item.update':5,'item.equip':5,'item.transfer':5,'wallet.change':5};
- const automatic=operations.filter(a=>((c.dm?.autonomy==='full'&&a.type!=='dm.configure')||((c.dm?.autonomy||'automatic')==='automatic'&&automaticTypes.includes(a.type)))&&a.commit==='resolved'&&typeof a.reason==='string'&&a.reason.trim()).sort((a,b)=>(actionPriority[a.type]||10)-(actionPriority[b.type]||10));
+ const automatic=operations.filter(a=>(inSessionZero||(c.dm?.autonomy==='full'&&a.type!=='dm.configure')||((c.dm?.autonomy||'automatic')==='automatic'&&automaticTypes.includes(a.type)))&&a.commit==='resolved'&&typeof a.reason==='string'&&a.reason.trim()).sort((a,b)=>(actionPriority[a.type]||10)-(actionPriority[b.type]||10));
  if(reaction&&automatic.length)throw Error('До вмешательства нельзя применять последствия');
  const messages=automatic.length?applyActions(draft,automatic,entry.id):[];
  const actionProposals=proposeActions(draft,operations.filter(a=>!automatic.includes(a)),entry.id);

@@ -20,11 +20,13 @@ export function providerError(status,body,contentType='',secrets=[]) {
  return `API вернул HTTP ${status}${code?' ['+code+']':''}. ${message?'Ответ провайдера: '+message+' ':contentType.includes('text/html')?'Получена HTML-страница вместо JSON API; возможна блокировка на сетевом шлюзе. ':''}${hint}`;
 }
 const requestTimings=new WeakMap();
-async function remote(url,options,onFailure) {
+async function remote(url,options={},onFailure) {
  const started=performance.now();
- let r;try {r=await fetch(url,{...options,signal:options.signal?AbortSignal.any([options.signal,AbortSignal.timeout(90000)]):AbortSignal.timeout(90000),redirect:'error'});} catch {await onFailure?.({status:0,headers:new Headers()},{});throw Object.assign(Error('Не удалось связаться с API: проверьте интернет и адрес провайдера. Тайм-аут — 90 секунд.'),{status:0});}
+ const {timeoutMs, ...fetchOptions}=options;
+ const timeout=Number.isFinite(timeoutMs)&&timeoutMs>0?timeoutMs:90000;
+ let r;try {r=await fetch(url,{...fetchOptions,signal:fetchOptions.signal?AbortSignal.any([fetchOptions.signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout),redirect:'error'});} catch {await onFailure?.({status:0,headers:new Headers()},{});throw Object.assign(Error(`Не удалось связаться с API: проверьте интернет и адрес провайдера. Тайм-аут — ${Math.round(timeout/1000)} секунд.`),{status:0});}
  requestTimings.set(r,{started,headersMs:performance.now()-started});
- if(!r.ok) {await onFailure?.(r,{});const headers=new Headers(options.headers);const secrets=[headers.get('Authorization')?.replace(/^Bearer\s+/i,''),headers.get('x-goog-api-key'),headers.get('xi-api-key')];throw Object.assign(Error(providerError(r.status,await r.text(),r.headers.get('content-type')||'',secrets)),{status:r.status,retryAfter:r.headers.get('retry-after')});} return r;
+ if(!r.ok) {await onFailure?.(r,{});const headers=new Headers(fetchOptions.headers);const secrets=[headers.get('Authorization')?.replace(/^Bearer\s+/i,''),headers.get('x-goog-api-key'),headers.get('xi-api-key')];throw Object.assign(Error(providerError(r.status,await r.text(),r.headers.get('content-type')||'',secrets)),{status:r.status,retryAfter:r.headers.get('retry-after')});} return r;
 }
 function geminiText(d) { const parts=d.candidates?.[0]?.content?.parts||[];const text=parts.filter(x=>!x.thought).map(x=>x.text||'').join('');if(!text)throw Error('Gemini не вернул текст: проверьте доступность модели или ограничения ответа.');return text; }
 function key(keys,k) {const rows=keyPool(keys,k);if(!rows.length)throw Error(`Добавьте API-ключ ${k==='gemini'?'Gemini':k==='openai'?'OpenAI':k==='groq'?'Groq':k==='elevenlabs'?'ElevenLabs':'модели'} в настройках.`);return rows[0].key;}
@@ -82,13 +84,24 @@ async function primaryJSON(config,keys,system,input,observe,kind='narration',onN
  if(config.provider==='openai'){
   const explicit=/^gpt-6(?:[.-]|$)/.test(config.model);
   const supportsReasoning=explicit||/^(?:gpt-5|o[134])(?:[.-]|$)/.test(config.model);
+  const effort=config.reasoningEffort||'medium';
+  const maxOutputTokens=kind==='summary'
+   ?2400
+   :(supportsReasoning
+    ?(['xhigh','max'].includes(effort)?16000:effort==='high'?12000:effort==='low'?4000:6000)
+    :4000);
   const request={model:config.model,store:false,...(config.serviceTier==='fast'?{service_tier:'fast'}:{}),...(onNarration?{stream:true}:{}),input:openAIInput(system,input,{explicit}),text:{format:{type:'json_object'}},
-   max_output_tokens:kind==='summary'?1200:(supportsReasoning&&config.reasoningEffort==='high'?3500:supportsReasoning&&['xhigh','max'].includes(config.reasoningEffort)?4500:1500),
-   ...(supportsReasoning?{reasoning:{effort:config.reasoningEffort||'medium'}}:{}),
+   max_output_tokens:maxOutputTokens,
+   ...(supportsReasoning?{reasoning:{effort}}:{}),
    ...(explicit?{prompt_cache_options:{mode:'explicit',ttl:'30m'}}:{})};
-  const r=await pooledRemote(config,keys,'openai','https://api.openai.com/v1/responses',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)},log);
+  const timeoutMs=supportsReasoning&&['high','xhigh','max'].includes(effort)?180000:120000;
+  const r=await pooledRemote(config,keys,'openai','https://api.openai.com/v1/responses',{method:'POST',timeoutMs,headers:{'Content-Type':'application/json'},body:JSON.stringify(request)},log);
   const data=onNarration?await readResponseStream(r,log,onNarration,onFirstSentence):await readJSON(r,log);
-  if(data.status==='incomplete')throw Error('Ответ OpenAI не завершён. Изменения партии не применены. Повторите ход или проверьте ограничения ответа.');
+  if(data.status==='incomplete'){
+   const reason=data.incomplete_details?.reason;
+   const reasonText=reason==='max_output_tokens'?'достигнут лимит выходных токенов (max_output_tokens)':reason==='content_filter'?'сработал фильтр безопасности (content_filter)':reason||'';
+   throw Error(`Ответ OpenAI не завершён${reasonText?` (${reasonText})`:''}. Изменения партии не применены. Повторите ход или проверьте ограничения ответа.`);
+  }
   const parts=(data.output||[]).filter(item=>item.type==='message').flatMap(item=>item.content||[]);
   if(parts.some(part=>part.type==='refusal'))throw Error('OpenAI отказался отвечать на этот запрос. Изменения партии не применены.');
   text=parts.filter(part=>part.type==='output_text').map(part=>part.text).join('');
