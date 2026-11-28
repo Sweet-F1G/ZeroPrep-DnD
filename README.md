@@ -10,6 +10,16 @@ A privacy-first, self-hosted AI Dungeon Master for genuine tabletop D&D 2024 & 5
 
 ---
 
+## 📸 Screenshots (v0.9.6 · 13" Studio UI)
+
+![Skazitel Studio UI — Board + Chat on 13-inch screen](docs/screenshots/01-studio-split-board.png)
+
+| Separate Native / Browser Board Window (`/board` · Dark Theme) | Obsidian Chronicle & Hero Roster |
+| :---: | :---: |
+| ![Separate VTT Board Window](docs/screenshots/02-separate-board-dark.png) | ![Obsidian Chronicle and Party Cards](docs/screenshots/03-chronicle-obsidian.png) |
+
+---
+
 ## 🌟 Key Capabilities
 
 ### 1. 👁️ Local Table Vision (100% Private, 0 Tokens, Apple Neural Engine / MediaPipe)
