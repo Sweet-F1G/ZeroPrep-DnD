@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createCampaignStore } from '../campaign-store.mjs';
 import { chunkDocument, computeSparseVector, cosineSimilarity, hybridSearchChunks } from '../rag.mjs';
 import { runOfflineEvals } from '../evals/run-evals.mjs';
@@ -76,8 +77,9 @@ test('evals: reproducible offline benchmark suite meets strict RAG Recall, secre
 test('HTTP API: /api/knowledge endpoints upload, query, delete docs and reject deleting built-in SRD', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'skazitel-rag-http-'));
   const token = 'test-rag-token';
-  const serverProc = spawn(process.execPath, ['src/server.mjs'], {
-    cwd: process.cwd(),
+  const serverEntry = fileURLToPath(new URL('../server.mjs', import.meta.url));
+  const serverProc = spawn(process.execPath, [serverEntry], {
+    cwd: path.dirname(path.dirname(serverEntry)),
     env: { ...process.env, PORT: '0', SKAZITEL_DATA: dir, SKAZITEL_TOKEN: token }
   });
 

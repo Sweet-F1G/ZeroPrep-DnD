@@ -60,11 +60,108 @@ function current(){return state?.campaigns.find(x=>x.id===activeId);}
 function setBusy(value,label){busy=value;$('listeningMode').disabled=value||!!recording||recordStarting;document.body.classList.toggle('busy',value);$('status').textContent=label||(value?t('statusBusy'):t('statusIdle'));for(const id of ['send','mic','begin','undo','new','sessionZero','seed','import','settings','export','editHeroes'])$(id).disabled=value;document.querySelectorAll('#rollForm button,#proposals button').forEach(el=>el.disabled=value);}
 function choose(id){if(busy||recording||recordStarting)return;stopListening();pauseReactionClock();haltNarration();interruptionActive=false;lastKnownMapHash='';activeId=id;localStorage.setItem('skazitel-active',id);api('settings',{activeCampaignId:id}).catch(()=>{});selectedId=null;render();scrollToLatest();}
 function scrollToLatest(){const target=current()?.pending?$('rollPanel'):$('journal').lastElementChild;const story=document.querySelector('.story');if(target&&story){const delta=target.getBoundingClientRect().bottom-story.getBoundingClientRect().bottom;story.scrollTop+=delta;}}
+function parseVerifiedRollText(rawText,en){
+ try{
+  const r=JSON.parse(rawText.slice(14));
+  const kind=r.kind==='save'?(en?'Save · ':'Спасбросок · '):r.kind==='death'?(en?'Death Save · ':'От смерти · '):'';
+  const dice=r.dice?.length===2?`[${r.dice.join(', ')}] → `:'';
+  const outcome=r.success?(en?'Success':'Успех'):(en?'Fail':'Провал');
+  return {
+   ok:Boolean(r.success),
+   summary:`${r.character} · ${kind}${skills[r.skill]||r.skill}: d20 ${dice}${r.raw} ${r.bonus>=0?'+':'−'} ${Math.abs(r.bonus)} = ${r.total} / ${en?'DC':'Сл'} ${r.dc} · ${outcome}`
+  };
+ }catch{return {ok:null,summary:rawText};}
+}
+function classifyJournalEntry(x){
+ const text=String(x?.text||'').trim();
+ if(!text)return 'skip';
+ if(x.role==='user'&&text==='Игрок подтвердил операцию с листом, памятью или вещами.')return 'skip';
+ if(x.role==='system'&&text.startsWith('VERIFIED_ROLL '))return 'verified_roll';
+ if(/^(?:🎲|⚔️)/.test(text)&&/(?:бросил|результат|d20|HP цели|AC|КД)/iu.test(text))return 'roll_strip';
+ if(x.role==='system')return 'telemetry';
+ if(x.role==='user'){
+  if(/^(?:❤️|♥|✨|🧪|⛺)\s*/u.test(text))return 'telemetry';
+  if(/^[^:\n]{1,40}:\s*(?:(?:ОЗ|HP)\s+\d+\s*(?:→|->)\s*\d+|лист обновл|ресурс |потрачено|получено)/iu.test(text))return 'telemetry';
+  return 'player';
+ }
+ if(x.role==='assistant')return 'assistant';
+ return 'telemetry';
+}
+function summarizeTelemetryBatch(batch,en){
+ const hpMatches=batch.map(item=>String(item.x.text||'').match(/^(?:❤️|♥)?\s*([^:\n]{1,40}):\s*(?:ОЗ|HP)\s+(\d+)\s*(?:→|->)\s*(\d+)/iu)).filter(Boolean);
+ if(hpMatches.length===batch.length&&hpMatches.length>=1){
+  const hero=hpMatches[0][1].trim();
+  const sameHero=hpMatches.every(m=>m[1].trim()===hero);
+  if(sameHero){
+   const start=Number(hpMatches[0][2]),end=Number(hpMatches.at(-1)[3]),diff=end-start;
+   const sign=diff>0?`+${diff}`:`${diff}`;
+   const countNote=batch.length>1?(en?` · ${batch.length} steps`:` · ${batch.length} изм.`):'';
+   return `♥ ${hero}: ${en?'HP':'ОЗ'} ${start} → ${end} (${sign})${countNote}`;
+  }
+ }
+ if(batch.length===1){
+  const line=String(batch[0].x.text||'').split('\n')[0].trim();
+  return line.slice(0,140)+(line.length>140?'…':'');
+ }
+ const latest=String(batch.at(-1).x.text||'').split('\n')[0].trim().slice(0,95);
+ return en?`Table updates · ${batch.length} events — ${latest}`:`События стола · ${batch.length} — ${latest}`;
+}
+function renderJournalHtml(c){
+ const en=getLanguage()==='en';
+ const entries=c.journal||[];
+ const lastAssistantIdx=entries.findLastIndex(e=>e.role==='assistant');
+ const blocks=[];
+ let telemetryBuf=[];
+ const flushTelemetry=()=>{
+  if(!telemetryBuf.length)return;
+  const summary=summarizeTelemetryBatch(telemetryBuf,en);
+  const rows=telemetryBuf.map(({x})=>`<div class="tc-row"><span>${esc(String(x.text||'').trim())}</span><time>${new Date(x.at).toLocaleTimeString(en?'en-US':'ru-RU',{hour:'2-digit',minute:'2-digit'})}</time></div>`).join('');
+  blocks.push(`<details class="telemetry-cluster" data-entry-id="${esc(telemetryBuf.at(-1).x.id)}"><summary><span class="tc-summary">${esc(summary)}</span><span class="tc-count">${telemetryBuf.length>1?(en?`${telemetryBuf.length} log items`:`${telemetryBuf.length} записей`):''}</span></summary><div class="tc-list">${rows}</div></details>`);
+  telemetryBuf=[];
+ };
+ entries.forEach((x,i)=>{
+  const kind=classifyJournalEntry(x);
+  if(kind==='skip')return;
+  if(kind==='telemetry'){telemetryBuf.push({x,i});return;}
+  flushTelemetry();
+  const timeStr=new Date(x.at).toLocaleTimeString(en?'en-US':'ru-RU',{hour:'2-digit',minute:'2-digit'});
+  if(kind==='verified_roll'||kind==='roll_strip'){
+   const parsed=kind==='verified_roll'?parseVerifiedRollText(x.text,en):{ok:x.text.includes('КРИТ')||x.text.includes('Попадание')||x.text.includes('Hit')?true:x.text.includes('ПРОВАЛ')||x.text.includes('Промах')||x.text.includes('Miss')?false:null,summary:x.text};
+   const cls=parsed.ok===true?'is-success':parsed.ok===false?'is-fail':'';
+   blocks.push(`<div class="entry-roll-strip ${cls}${x.isWhisper?' is-whisper':''}" data-entry-id="${esc(x.id)}"><span class="ers-badge">${kind==='verified_roll'?'🎲':''} ${esc(parsed.summary)}</span><time>${timeStr}</time></div>`);
+   return;
+  }
+  let displayBody=String(x.text||'');
+  let actorBadge='';
+  if(kind==='player'){
+   let clean=displayBody.replace(/^🤫\s*\[ШЁПОТ\]\s*/u,'');
+   const heroMatch=(c.characters||[]).find(h=>clean.startsWith(h.name+': ')||clean.startsWith(h.name+' (ПЕРЕБИВАЕТ МАСТЕРА): '));
+   if(heroMatch){
+    const portrait=c.images?.findLast(img=>img.status==='ready'&&img.kind==='portrait'&&img.characterId===heroMatch.id);
+    const interrupted=clean.startsWith(heroMatch.name+' (ПЕРЕБИВАЕТ МАСТЕРА): ');
+    clean=clean.slice((interrupted?heroMatch.name+' (ПЕРЕБИВАЕТ МАСТЕРА): ':heroMatch.name+': ').length);
+    displayBody=clean;
+    actorBadge=`${portrait?`<img class="entry-actor-avatar" src="/images/${portrait.file}" alt="">`:`<span class="entry-actor-dot">${esc(heroMatch.name.slice(0,1))}</span>`}<strong>${esc(heroMatch.name)}</strong>${interrupted?`<span class="interrupt-tag">${en?'INTERRUPTS':'ПЕРЕБИВАЕТ'}</span>`:''}`;
+   } else {
+    actorBadge=en?'HERO ACTION':'ДЕЙСТВИЕ ГЕРОЯ';
+   }
+  } else {
+   actorBadge=en?'✦ SKAZITEL':'✦ СКАЗИТЕЛЬ';
+  }
+  const deliveryHtml=c.delivery?.entryId===x.id?`<span class="narrating">${displayBody?' ':''}${esc(c.delivery.displayText||c.delivery.text?.replace(/^\[[^\]]+\]\s*/,'')||'')}</span>`:'';
+  const showUndo=kind==='assistant'&&i===lastAssistantIdx&&c.canUndo&&!busy;
+  const actionsHtml=kind==='assistant'?`<div class="entry-footer-actions"><button type="button" class="replay" data-replay="${i}">▷ ${en?'Speak':'Озвучить'}</button>${showUndo?`<button type="button" class="entry-undo-btn" data-undo-turn="1" title="${t('undoTurn')}">${t('undoShort')}</button>`:''}</div>`:'';
+  blocks.push(`<article data-entry-id="${esc(x.id)}" class="entry ${esc(x.role)}${x.isWhisper?' is-whisper':''}"><div class="entry-label"><span class="entry-actor">${x.isWhisper?`<span class="whisper-badge">🤫 ${en?'WHISPER':'ШЁПОТ'}</span>`:''}${actorBadge}</span><time>${timeStr}</time></div><p>${esc(displayBody)}${deliveryHtml}</p>${x.automaticChanges?.length?`<details class="automatic-changes"><summary>✓ ${en?'Applied':'Записано мастером'} · ${x.automaticChanges.length}</summary>${x.automaticChanges.map(t=>`<p>${esc(t)}</p>`).join('')}</details>`:''}${x.tacticalHints?.length?`<div class="tactical-hints">${x.tacticalHints.map(h=>`<p>✦ ${esc(h.text)}</p>`).join('')}</div>`:''}${x.illustrationSuggestion?`<div class="image-suggestion"><span>✧ ${esc(x.illustrationSuggestion.reason)}</span><button class="quiet" data-suggest-image="${x.id}">${en?'Illustrate scene ↗':'Предлагаю иллюстрацию ↗'}</button></div>`:''}${actionsHtml}</article>`);
+ });
+ flushTelemetry();
+ return blocks.join('');
+}
 function render(){
  applyTranslations();
  const c=current();$('campaigns').innerHTML=state.campaigns.map(x=>`<div class="campaign-item-row"><button class="campaign-item ${x.id===activeId?'active':''}" data-campaign="${x.id}">${esc(x.name)}<small>${x.characters.length} ${getLanguage()==='en'?'heroes':'героя'} · ${x.journal.length} ${t('eventsCount').toLowerCase()}</small></button><button class="campaign-delete-btn" data-delete-campaign="${x.id}" title="${getLanguage()==='en'?'Delete campaign':'Удалить партию'} «${esc(x.name)}»" aria-label="Delete «${esc(x.name)}»" type="button">✕</button></div>`).join('');
  $('providerDot').textContent=state.config.provider==='demo'?'◌':'●';$('welcome').hidden=!!c;$('table').hidden=!c;document.body.classList.toggle('no-active-campaign',!c);$('export').disabled=!c;$('undo').disabled=!c?.canUndo||busy;
- renderSessionCost(state.usage);renderListening();
+ renderSessionCost(state.usage);renderListening();updateAmbientUI();
+ if(typeof applyTheme==='function')applyTheme(document.documentElement.getAttribute('data-theme')||'dark');
  if(!c){if(localStorage.getItem('skazitel-sidebar-collapsed')===null)document.body.classList.remove('sidebar-collapsed');return;}
  if($('campaignBriefDrawer'))$('campaignBriefDrawer').hidden=true;$('crumbBriefBtn')?.setAttribute('aria-expanded','false');
  if(!c.characters.some(x=>x.id===selectedId))selectedId=c.characters[0]?.id;
@@ -72,13 +169,11 @@ function render(){
  const autoActive=state.config.provider!=='demo'&&state.config.autoModelMode&&state.config.autoModelMode!=='off';
  $('modeBadge').hidden=state.config.provider!=='demo'&&state.lastTextRoute?.provider!=='openrouter.ai'&&!autoActive;
  $('modeBadge').title=(editions[c.edition]||editions.legacy)+' · '+(state.lastTextRoute?.model||state.config.model)+(state.lastTextRoute?.routeReason?` (${state.lastTextRoute.routeReason})`:'');
- $('modeBadge').textContent=state.lastTextRoute?.provider==='openrouter.ai'&&state.config.reserveProvider==='openrouter'?'FREE RESERVE · GEMMA 4 31B':state.config.provider==='demo'?(getLanguage()==='en'?'DEMO NO-AI':'УЧЕБНЫЙ РЕЖИМ · БЕЗ ИИ'):autoActive?(state.lastTextRoute?.model?`⚡ ${state.lastTextRoute.model}${state.lastTextRoute.routeReason?' · '+state.lastTextRoute.routeReason:''}`:`🔀 АВТО-ГИБРИД · ${state.config.model}`):`${state.config.provider.toUpperCase()} · ${state.config.model}`;
+ $('modeBadge').textContent=state.lastTextRoute?.provider==='openrouter.ai'&&state.config.reserveProvider==='openrouter'?'FREE RESERVE · GEMMA 4 31B':state.config.provider==='demo'?(getLanguage()==='en'?'DEMO NO-AI':'УЧЕБНЫЙ РЕЖИМ · БЕЗ ИИ'):autoActive?(state.lastTextRoute?.model?`⚡ ${state.lastTextRoute.model}${state.lastTextRoute.routeReason?' · '+state.lastTextRoute.routeReason:''}`:`🔀 ${getLanguage()==='en'?'HYBRID':'ГИБРИД'} · ${state.config.model}`):`${state.config.provider.toUpperCase()} · ${state.config.model}`;
  const scene=(c.images||[]).findLast(i=>i.kind==='scene'&&i.status==='ready');$('sceneArt').hidden=!scene;if(scene){$('sceneArtImage').src='/images/'+scene.file;$('sceneArtImage').alt=scene.prompt;}
  $('entryCount').textContent=`${c.journalTotal??c.journal.length} ${t('eventsCount')}`;
 
- $('journal').innerHTML=c.journal.map((x,i)=>{if(x.role==='user'&&x.text==='Игрок подтвердил операцию с листом, памятью или вещами.')return '';let text=x.text;const verified=x.role==='system'&&text.startsWith('VERIFIED_ROLL ');if(verified){try{const r=JSON.parse(text.slice(14));text=`${r.character} · ${r.kind==='save'?'Спасбросок · ':r.kind==='death'?'От смерти · ':''}${skills[r.skill]}: d20 ${r.dice?.length===2?'['+r.dice.join(', ')+'] → ':''}${r.raw} ${r.bonus>=0?'+':'−'} ${Math.abs(r.bonus)} = ${r.total} / Сл ${r.dc} · ${r.success?'Успех':'Провал'}`;}catch{}}
- if(x.role==='system'&&!verified)return `<details class="compact-event" data-entry-id="${esc(x.id)}"><summary>◇ ${esc(text.split('\n')[0].slice(0,140))}</summary><p>${esc(text)}</p></details>`;
-  return `<article data-entry-id="${esc(x.id)}" class="entry ${esc(x.role)}${x.isWhisper?' is-whisper':''}"><div class="entry-label"><span>${x.isWhisper?`<span class="whisper-badge">🤫 ${getLanguage()==='ru'?'ШЁПОТ':'WHISPER'}</span>`:''}${x.role==='assistant'?(getLanguage()==='ru'?'✦ СКАЗИТЕЛЬ':'✦ SKAZITEL'):x.role==='user'?(getLanguage()==='ru'?'ДЕЙСТВИЕ ГЕРОЯ':'HERO ACTION'):(getLanguage()==='ru'?'◇ ИГРОВОЕ СОБЫТИЕ':'◇ GAME EVENT')}</span><time>${new Date(x.at).toLocaleTimeString(getLanguage()==='ru'?'ru-RU':'en-US',{hour:'2-digit',minute:'2-digit'})}</time></div><p>${esc(text)}${c.delivery?.entryId===x.id?`<span class="narrating">${text?' ':''}${esc(c.delivery.displayText||c.delivery.text?.replace(/^\[[^\]]+\]\s*/,'')||'')}</span>`:''}</p>${x.role==='assistant'?`<button class="replay" data-replay="${i}">▷ ${getLanguage()==='ru'?'Озвучить':'Speak'}</button>`:''}${x.automaticChanges?.length?`<details class="automatic-changes"><summary>✓ ${getLanguage()==='ru'?'Записано мастером':'Applied'} · ${x.automaticChanges.length}</summary>${x.automaticChanges.map(t=>`<p>${esc(t)}</p>`).join('')}</details>`:''}${x.tacticalHints?.length?`<div class="tactical-hints">${x.tacticalHints.map(h=>`<p>✦ ${esc(h.text)}</p>`).join('')}</div>`:''}${x.illustrationSuggestion?`<div class="image-suggestion"><span>✧ ${esc(x.illustrationSuggestion.reason)}</span><button class="quiet" data-suggest-image="${x.id}">${getLanguage()==='ru'?'Предлагаю иллюстрацию ↗':'Illustrate scene ↗'}</button></div>`:''}</article>`;}).join('');
+ $('journal').innerHTML=renderJournalHtml(c);
  const pw=$('partyWallet');if(pw)pw.textContent=money(c.wallet?.group||0);
  const charsEl=$('characters');if(charsEl)charsEl.innerHTML=c.characters.map(renderHero).join('');
  if(lastVisibleHeroId!==selectedId){const card=document.querySelector('.hero.selected'),party=card?.closest('.party');if(card&&party){const r=card.getBoundingClientRect(),p=party.getBoundingClientRect();if(r.top<p.top)party.scrollTop+=r.top-p.top;else if(r.bottom>p.bottom)party.scrollTop+=r.bottom-p.bottom;}lastVisibleHeroId=selectedId;}
@@ -514,7 +609,7 @@ $('whisperToggle')?.addEventListener('click',()=>{
  if($('message'))$('message').placeholder=whisperMode?'🤫 Тайный шёпот Мастеру (не озвучивается и скрыт от телефонов других игроков)…':t('composerPlaceholder');
  toast(whisperMode?'🤫 Включён режим тайного шёпота Мастеру':'🔊 Обычный открытый режим стола');
 });
-$('characters').onclick=async e=>{const resUse=e.target.closest('[data-use-resource]');if(resUse){await tableActions([{type:'resource.use',characterId:resUse.dataset.charId,resourceId:resUse.dataset.useResource,amount:1}]);return;}const growth=e.target.closest('[data-growth]');if(growth){openProgress(growth.dataset.growth);return;}const bag=e.target.closest('[data-inventory]'),portrait=e.target.closest('[data-portrait]');if(bag){openInventory(bag.dataset.inventory);return;}if(portrait){openIllustrations({kind:'portrait',characterId:portrait.dataset.portrait});return;}const sheet=e.target.closest('[data-sheet]');if(sheet){openSheet(sheet.dataset.sheet);return;}const b=e.target.closest('[data-hero]');if(b&&!busy&&!recording){selectedId=b.dataset.hero;render();}};
+$('characters').onclick=async e=>{const hpStep=e.target.closest('[data-hp-step]');if(hpStep){if(busy)return;const h=current()?.characters.find(x=>x.id===hpStep.dataset.charId);if(!h)return;const delta=Number(hpStep.dataset.hpStep)||0;const nextHp=Math.max(0,Math.min(h.maxHp,(h.hp??0)+delta));if(nextHp!==h.hp)await tableActions([{type:'sheet.patch',characterId:h.id,patch:{hp:nextHp}}]);return;}const resUse=e.target.closest('[data-use-resource]');if(resUse){await tableActions([{type:'resource.use',characterId:resUse.dataset.charId,resourceId:resUse.dataset.useResource,amount:1}]);return;}const growth=e.target.closest('[data-growth]');if(growth){openProgress(growth.dataset.growth);return;}const bag=e.target.closest('[data-inventory]'),portrait=e.target.closest('[data-portrait]');if(bag){openInventory(bag.dataset.inventory);return;}if(portrait){openIllustrations({kind:'portrait',characterId:portrait.dataset.portrait});return;}const sheet=e.target.closest('[data-sheet]');if(sheet){openSheet(sheet.dataset.sheet);return;}const b=e.target.closest('[data-hero]');if(b&&!busy&&!recording){selectedId=b.dataset.hero;render();}};
 $('characters').onkeydown=e=>{if(e.key==='Enter')e.target.click();};
 $('speaker').onchange=e=>{selectedId=e.target.value;render();};
 $('send').onclick=async()=>{const text=$('message').value;if(current()?.sessionZero&&!current().sessionZero.complete){await turn({text});return;}if(await handleTableSpeech(text))$('message').value='';else await turn({text});};
@@ -625,7 +720,7 @@ $('demoVoiceBtn')?.addEventListener('click',async()=>{
   if($('autoVoice')?.checked){playDelivery();}
  }catch(e){toast(e.message);}
 });
-$('journal').onclick=e=>{const art=e.target.closest('[data-suggest-image]');if(art){const suggestion=current().journal.find(x=>x.id===art.dataset.suggestImage)?.illustrationSuggestion;if(suggestion)openIllustrations(suggestion);return;}const b=e.target.closest('[data-replay]');if(b)replayEntry(current().journal[Number(b.dataset.replay)].text);};$('stopVoice').onclick=()=>interruptMaster();
+$('journal').onclick=e=>{const undoBtn=e.target.closest('[data-undo-turn]');if(undoBtn){$('undo')?.click();return;}const art=e.target.closest('[data-suggest-image]');if(art){const suggestion=current().journal.find(x=>x.id===art.dataset.suggestImage)?.illustrationSuggestion;if(suggestion)openIllustrations(suggestion);return;}const b=e.target.closest('[data-replay]');if(b)replayEntry(current().journal[Number(b.dataset.replay)].text);};$('stopVoice').onclick=()=>interruptMaster();
 function interruptMaster({focus=true}={}){
  pauseReactionClock();liveVoice.interrupt();haltNarration();interruptionActive=true;
  if(busy){$('status').textContent='Озвучка остановлена. Дождитесь ответа, затем вмешайтесь.';return;}
@@ -714,6 +809,13 @@ document.addEventListener('keydown',e=>{
    e.preventDefault();
    toggleHudWide();
   }
+ }
+ if((e.metaKey||e.ctrlKey)&&e.shiftKey&&(e.code==='KeyZ'||e.key==='z'||e.key==='Z'||e.key==='я'||e.key==='Я')&&!document.querySelector('dialog[open]')){
+  e.preventDefault();
+  if(typeof toggleZenMode==='function')toggleZenMode();
+ }
+ if(e.key==='Escape'&&document.body.classList.contains('zen-mode')&&!document.querySelector('dialog[open]')){
+  if(typeof toggleZenMode==='function')toggleZenMode(false);
  }
 });
 document.addEventListener('keyup',e=>{if(e.code==='Space'&&spaceHeld){e.preventDefault();spaceHeld=false;clearTimeout(spaceTimer);stopRecording();}});
@@ -843,17 +945,33 @@ setInterval(async()=>{if(!state?.keyStorage?.loading||busy)return;try{const next
 refresh().catch(e=>toast(e.message));
 
 function renderHero(h){
- const res=(h.resources||[]).slice(0,3);
+ const en=getLanguage()==='en';
+ const res=(h.resources||[]).slice(0,4);
  const portrait=current()?.images?.findLast(i=>i.status==='ready'&&i.kind==='portrait'&&i.characterId===h.id);
- const statuses=[...(h.hp===0?[`От смерти: ✓ ${h.deathSaves?.successes||0} / ✕ ${h.deathSaves?.failures||0}`]:[]),...(h.conditions||[])];
+ const statuses=[...(h.hp===0?[`${en?'Death':'От смерти'}: ✓ ${h.deathSaves?.successes||0} / ✕ ${h.deathSaves?.failures||0}`]:[]),...(h.conditions||[])];
  const statusText=statuses.join(' · ');
- const pipsHtml=res.length?`<div class="hero-quick-pips">${res.map(r=>`<button type="button" class="hero-pip-btn" data-char-id="${h.id}" data-use-resource="${r.id}" ${r.current<=0?'disabled':''} title="Потратить 1 × ${esc(r.name)}">${esc(r.name)}: ${r.current}/${r.max}</button>`).join('')}</div>`:'';
- return `<article class="hero ${h.id===selectedId?'selected':''}" aria-label="${esc(h.name)}">
-  <button type="button" class="portrait-button" data-portrait="${h.id}" aria-label="Portrait: ${esc(h.name)}" title="${getLanguage()==='ru'?'Создать или обновить портрет':'Generate or update portrait'}">${portrait?`<img class="hero-portrait" src="/images/${portrait.file}" width="80" height="88" alt="">`:`<span aria-hidden="true">${esc(h.name.slice(0,1))}</span><small>${getLanguage()==='ru'?'＋ портрет':'＋ portrait'}</small>`}</button>
-  <div class="hero-overview"><button type="button" data-hero="${h.id}" class="hero-name" aria-label="${esc(h.name)}" aria-pressed="${h.id===selectedId}" title="${esc(h.name)}">${esc(h.name)}<small>${h.className?esc(h.className)+' · ':''}${h.level||1} ${getLanguage()==='ru'?'ур.':'lvl'} · ${getLanguage()==='ru'?'КД':'AC'} ${h.ac}</small></button>
-   <div class="hp"><span>HP</span><strong>${h.hp}/${h.maxHp}${h.tempHp?' + '+h.tempHp+(getLanguage()==='ru'?' врем.':' temp'):''}</strong></div><progress class="hp-progress" max="${h.maxHp}" value="${h.hp}" aria-label="HP ${esc(h.name)}"></progress>
-   ${h.concentration?`<div class="hero-conc-pill" title="${getLanguage()==='ru'?'Активная концентрация':'Active concentration'}">✦ ${getLanguage()==='ru'?'Конц':'Conc'}: ${esc(h.concentration)}</div>`:''}${pipsHtml}${!h.sheetVerified?`<span class="hero-unverified" title="${getLanguage()==='ru'?'Сверьте данные листа героя':'Verify hero sheet values'}">${getLanguage()==='ru'?'Лист не сверен':'Unverified sheet'}</span>`:''}${statusText?`<div class="hero-status" title="${esc(statusText)}">${esc(statusText)}</div>`:''}</div>
-  <div class="hero-actions"><button type="button" data-sheet="${h.id}" aria-label="Sheet: ${esc(h.name)}">${getLanguage()==='ru'?'Лист':'Sheet'}</button><button type="button" class="hero-growth ${h.progression?.pending?'growth-ready':''}" data-growth="${h.id}" aria-label="Level: ${esc(h.name)}" title="${h.progression?.pending?`Level ${h.progression.pending.targetLevel} ready`:(getLanguage()==='ru'?'Развитие и способности':'Level & Progression')}">${h.progression?.pending?(getLanguage()==='ru'?'✦ Рост':'✦ Level'):(getLanguage()==='ru'?'Рост':'Level')}</button><button type="button" class="hero-inventory" data-inventory="${h.id}" aria-label="Bag: ${esc(h.name)}" title="${getLanguage()==='ru'?'Инвентарь':'Inventory'} · ${esc(money(current()?.wallet?.[h.id]||0))}">${getLanguage()==='ru'?'Вещи':'Bag'}</button></div>
+ const hpRatio=h.maxHp>0?h.hp/h.maxHp:1;
+ const hpTone=hpRatio<=0.25?'hp-low':hpRatio<=0.55?'hp-mid':'hp-high';
+ const pipsHtml=res.length?`<div class="hero-quick-pips">${res.map(r=>{
+  const max=Math.max(1,Number(r.max)||1),cur=Math.max(0,Math.min(max,Number(r.current)||0));
+  const dots=max<=6?`<span class="pip-dots" aria-hidden="true">${Array.from({length:max},(_,idx)=>`<i class="pip-dot ${idx<cur?'on':''}"></i>`).join('')}</span>`:'';
+  return `<button type="button" class="hero-pip-btn" data-char-id="${h.id}" data-use-resource="${r.id}" ${cur<=0?'disabled':''} title="${en?`Spend 1 × ${esc(r.name)} (${cur}/${max})`:`Потратить 1 × ${esc(r.name)} (${cur}/${max})`}"><span class="pip-name">${esc(r.name)}</span>${dots}<span class="pip-count">${cur}/${max}</span></button>`;
+ }).join('')}</div>`:'';
+ return `<article class="hero ${h.id===selectedId?'selected':''} ${hpTone}" aria-label="${esc(h.name)}">
+  <button type="button" class="portrait-button" data-portrait="${h.id}" aria-label="Portrait: ${esc(h.name)}" title="${en?'Generate or update portrait':'Создать или обновить портрет'}">${portrait?`<img class="hero-portrait" src="/images/${portrait.file}" width="80" height="88" alt="">`:`<span aria-hidden="true">${esc(h.name.slice(0,1))}</span><small>${en?'＋ art':'＋ портрет'}</small>`}</button>
+  <div class="hero-overview">
+   <div class="hero-top-line">
+    <button type="button" data-hero="${h.id}" class="hero-name" aria-label="${esc(h.name)}" aria-pressed="${h.id===selectedId}" title="${esc(h.name)}"><strong>${esc(h.name)}</strong><span class="hero-class-meta">${h.className?esc(h.className)+' · ':''}${h.level||1} ${en?'lvl':'ур.'}</span></button>
+    <span class="hero-ac-pill" title="${en?'Armor Class':'Класс доспеха'}">⛨ ${h.ac}</span>
+   </div>
+   <div class="hp-row">
+    <div class="hp"><span>${en?'HP':'ОЗ'}</span><strong>${h.hp}/${h.maxHp}${h.tempHp?`<small> +${h.tempHp}</small>`:''}</strong></div>
+    <div class="hp-step-group"><button type="button" class="hp-step-btn" data-char-id="${h.id}" data-hp-step="-1" title="${en?'HP −1':'ОЗ −1'}">−</button><button type="button" class="hp-step-btn" data-char-id="${h.id}" data-hp-step="1" title="${en?'HP +1':'ОЗ +1'}">+</button></div>
+   </div>
+   <progress class="hp-progress ${hpTone}" max="${h.maxHp}" value="${h.hp}" aria-label="HP ${esc(h.name)}"></progress>
+   ${h.concentration?`<div class="hero-conc-pill" title="${en?'Active concentration':'Активная концентрация'}">✦ ${en?'Conc':'Конц'}: ${esc(h.concentration)}</div>`:''}${pipsHtml}${!h.sheetVerified?`<span class="hero-unverified" title="${en?'Verify hero sheet values':'Сверьте данные листа героя'}">${en?'Unverified sheet':'Лист не сверен'}</span>`:''}${statusText?`<div class="hero-status" title="${esc(statusText)}">${esc(statusText)}</div>`:''}
+  </div>
+  <div class="hero-actions"><button type="button" data-sheet="${h.id}" aria-label="Sheet: ${esc(h.name)}">${en?'📄 Sheet':'📄 Лист'}</button><button type="button" class="hero-growth ${h.progression?.pending?'growth-ready':''}" data-growth="${h.id}" aria-label="Level: ${esc(h.name)}" title="${h.progression?.pending?`Level ${h.progression.pending.targetLevel} ready`:(en?'Level & Progression':'Развитие и способности')}">${h.progression?.pending?(en?'✦ Level':'✦ Рост'):(en?'✦ Growth':'✦ Рост')}</button><button type="button" class="hero-inventory" data-inventory="${h.id}" aria-label="Bag: ${esc(h.name)}" title="${en?'Inventory':'Инвентарь'} · ${esc(money(current()?.wallet?.[h.id]||0))}">${en?'🎒 Bag':'🎒 Вещи'}</button></div>
  </article>`;
 }
 async function openSheet(id){await haltNarration();const hero=current()?.characters.find(h=>h.id===id);if(!hero)return toast('Сначала создайте героя');stopListening();pauseReactionClock();$('campaignToolsDialog').close();$('heroEditFields').innerHTML=heroFields(hero);$('heroDialog').showModal();}
@@ -1085,25 +1203,34 @@ function getTokenIcon(token){
 
 function renderPartyRibbon(c){
  const el=$('partyRibbon');if(!el||!c)return;
+ const en=getLanguage()==='en';
  const combat=c.initiative;
- const show=currentStage!=='chronicle'&&c.characters?.length>0;
+ const show=(currentStage!=='chronicle'||document.body.classList.contains('party-compact'))&&c.characters?.length>0;
  el.hidden=!show;
  if(!show)return;
  el.innerHTML=(c.characters||[]).map(h=>{
   const pct=h.maxHp>0?Math.max(0,Math.min(100,Math.round((h.hp/h.maxHp)*100))):0;
   const isTurn=Boolean(combat?.active&&combat.combatants?.[combat.turnIndex]?.characterId===h.id);
   const portrait=c.images?.findLast(i=>i.status==='ready'&&i.kind==='portrait'&&i.characterId===h.id);
-  return `<button type="button" class="hero-ribbon-chip ${h.id===selectedId?'is-selected':''} ${isTurn?'is-turn':''}" data-ribbon-hero="${esc(h.id)}" title="${getLanguage()==='ru'?'Выбрать героя · КД':'Select hero · AC'} ${h.ac} · ${getLanguage()==='ru'?'ОЗ':'HP'} ${h.hp}/${h.maxHp}">
-   ${portrait?`<img class="hrc-portrait" src="/images/${portrait.file}" alt="">`:''}
+  return `<div class="hero-ribbon-chip ${h.id===selectedId?'is-selected':''} ${isTurn?'is-turn':''}" data-ribbon-hero="${esc(h.id)}" role="button" tabindex="0" title="${en?'Select hero · AC':'Выбрать героя · КД'} ${h.ac} · ${en?'HP':'ОЗ'} ${h.hp}/${h.maxHp}">
+   ${portrait?`<img class="hrc-portrait" src="/images/${portrait.file}" alt="">`:`<span class="hrc-initial">${esc(h.name.slice(0,1))}</span>`}
    <span class="hrc-name">${esc(h.name)}</span>
-   <span class="hrc-meta">${getLanguage()==='ru'?'КД':'AC'} ${h.ac}</span>
+   <span class="hrc-meta">${en?'AC':'КД'} ${h.ac}</span>
    <span class="hrc-hp">${h.hp}/${h.maxHp}</span>
    <span class="hrc-bar"><i style="width:${pct}%"></i></span>
    ${h.concentration?`<span class="hrc-conc">✦ ${esc(h.concentration)}</span>`:''}
-  </button>`;
- }).join('');
+   <button type="button" class="hrc-sheet-btn" data-ribbon-sheet="${esc(h.id)}" title="${t('heroSheetTitle')}">📄</button>
+  </div>`;
+ }).join('') + (currentStage==='chronicle'?`<button type="button" class="quiet hrc-expand-btn" data-expand-party="1" title="${en?'Expand full hero cards':'Развернуть карточки отряда'}">▾ ${en?'Cards':'Карточки'}</button>`:'');
+ el.querySelectorAll('[data-expand-party]').forEach(btn=>{
+  btn.addEventListener('click',()=>togglePartyCompact(false));
+ });
+ el.querySelectorAll('[data-ribbon-sheet]').forEach(btn=>{
+  btn.addEventListener('click',e=>{e.stopPropagation();openSheet(btn.dataset.ribbonSheet);});
+ });
  el.querySelectorAll('[data-ribbon-hero]').forEach(btn=>{
   btn.addEventListener('click',()=>{if(!busy&&!recording){selectedId=btn.dataset.ribbonHero;render();}});
+  btn.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();btn.click();}});
  });
 }
 function openSeparateBoardWindow(){
@@ -1582,22 +1709,35 @@ $('hudInventoryPanel')?.addEventListener('click', async e => {
 });
 
 const ambientShortNames = {
- camp: 'Лагерь',
- tavern: 'Таверна',
- battle: 'Бой',
- dungeon: 'Подземелье',
- forest: 'Лес',
- rain: 'Дождь',
- mystery: 'Тайна',
- off: 'Без музыки'
+ ru: {
+  camp: 'Лагерь',
+  tavern: 'Таверна',
+  battle: 'Бой',
+  dungeon: 'Подземелье',
+  forest: 'Лес',
+  rain: 'Дождь',
+  mystery: 'Тайна',
+  off: 'Без музыки'
+ },
+ en: {
+  camp: 'Camp',
+  tavern: 'Tavern',
+  battle: 'Battle',
+  dungeon: 'Dungeon',
+  forest: 'Forest',
+  rain: 'Rain',
+  mystery: 'Mystery',
+  off: 'Muted'
+ }
 };
 
 function updateAmbientTrackDisplay(track) {
+ const en = getLanguage() === 'en';
  const bar = document.querySelector('.ambient-track-bar');
  if (!track || ambientEngine.currentTheme === 'off') {
   if (bar) bar.style.opacity = '0.45';
-  if ($('ambientTrackTitle')) $('ambientTrackTitle').textContent = 'Музыка выключена';
-  if ($('ambientTrackAuthor')) $('ambientTrackAuthor').textContent = 'Выберите атмосферу ниже';
+  if ($('ambientTrackTitle')) $('ambientTrackTitle').textContent = en ? 'Music muted' : 'Музыка выключена';
+  if ($('ambientTrackAuthor')) $('ambientTrackAuthor').textContent = en ? 'Pick an atmosphere below' : 'Выберите атмосферу ниже';
   return;
  }
  if (bar) bar.style.opacity = '1';
@@ -1606,9 +1746,10 @@ function updateAmbientTrackDisplay(track) {
 }
 
 function updateAmbientUI(){
+ const en = getLanguage() === 'en';
  const theme = ambientEngine.currentTheme;
  if ($('ambientCurrentLabel')) {
-  $('ambientCurrentLabel').textContent = ambientShortNames[theme] || theme;
+  $('ambientCurrentLabel').textContent = (en ? ambientShortNames.en : ambientShortNames.ru)[theme] || theme;
  }
  document.querySelectorAll('.ambient-theme-opt').forEach(btn => {
   btn.classList.toggle('active', btn.dataset.ambient === theme);
@@ -1698,6 +1839,28 @@ document.querySelectorAll('#stageSwitcher [data-stage]').forEach(btn=>{
 });
 $('popoutBoardBtn')?.addEventListener('click',openSeparateBoardWindow);
 $('hudPopoutBtn')?.addEventListener('click',openSeparateBoardWindow);
+$('ragQuickBtn')?.addEventListener('click',()=>$('knowledgeRag')?.click());
+function toggleZenMode(force){
+ const next=typeof force==='boolean'?force:!document.body.classList.contains('zen-mode');
+ document.body.classList.toggle('zen-mode',next);
+ $('zenFocusBtn')?.classList.toggle('active',next);
+ const en=getLanguage()==='en';
+ if($('zenFocusBtn'))$('zenFocusBtn').title=next?(en?'Exit Focus Mode (Esc)':'Выйти из режима фокуса (Esc)'):(en?'Focus Mode (⌘⇧Z)':'Режим фокуса (⌘⇧Z)');
+ toast(next?(en?'Focus Mode active — press Esc to exit':'Режим фокуса — нажмите Esc для выхода'):(en?'Focus Mode off':'Обычный режим'));
+}
+$('zenFocusBtn')?.addEventListener('click',()=>toggleZenMode());
+function togglePartyCompact(force){
+ const next=typeof force==='boolean'?force:!document.body.classList.contains('party-compact');
+ document.body.classList.toggle('party-compact',next);
+ localStorage.setItem('skazitel-party-compact',next?'1':'0');
+ if($('partyDeckToggleBtn'))$('partyDeckToggleBtn').textContent=next?'▸':'▾';
+ if(current())renderPartyRibbon(current());
+}
+if(localStorage.getItem('skazitel-party-compact')==='1'){
+ document.body.classList.add('party-compact');
+ if($('partyDeckToggleBtn'))$('partyDeckToggleBtn').textContent='▸';
+}
+$('partyDeckToggleBtn')?.addEventListener('click',()=>togglePartyCompact());
 $('crumbBriefBtn')?.addEventListener('click',e=>{
  e.stopPropagation();
  const d=$('campaignBriefDrawer');if(!d)return;
@@ -2264,7 +2427,10 @@ function initThemeManager() {
       applyTheme(nextTheme);
       localStorage.setItem('skazitel-color-theme', nextTheme);
       if (typeof playSfx === 'function') playSfx('dice');
-      toast(nextTheme === 'dark' ? '🌙 Тёмная тема Apple HIG (Dark Mode)' : '☀️ Светлая тема Apple HIG (Light Mode)');
+      const en = getLanguage() === 'en';
+      toast(nextTheme === 'dark'
+        ? (en ? '🌙 Theme: Nocturne Obsidian' : '🌙 Тема: Ночной обсидиан')
+        : (en ? '☀️ Theme: Warm Alabaster' : '☀️ Тема: Тёплая бумага'));
     });
   }
 
@@ -2279,12 +2445,13 @@ function initThemeManager() {
 
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
+  const en = getLanguage() === 'en';
   const btn = $('themeToggleBtn');
   if (btn) {
-    btn.innerHTML = theme === 'dark' 
-      ? '🌙 <span class="theme-text">Тёмная</span>' 
-      : '☀️ <span class="theme-text">Светлая</span>';
-    btn.title = `Текущая тема: ${theme === 'dark' ? 'Тёмная (Dark Mode)' : 'Светлая (Light Mode)'}. Нажмите для переключения`;
+    btn.innerHTML = theme === 'dark' ? '🌙' : '☀️';
+    btn.title = theme === 'dark'
+      ? (en ? 'Theme: Nocturne Obsidian (click for Warm Manuscript)' : 'Тема: Ночной обсидиан (нажмите для Светлой бумаги)')
+      : (en ? 'Theme: Warm Manuscript (click for Nocturne Obsidian)' : 'Тема: Светлая бумага (нажмите для Тёмного стола)');
   }
 }
 
@@ -2570,22 +2737,30 @@ async function captureVisionFrame() {
   try {
     const res = await api('vision/analyze', { image: dataUrl });
     if (res && res.ok) {
+      const en = getLanguage() === 'en';
       latestVisionObservation = res.summary || '';
-      if ($('visionFacesText')) $('visionFacesText').textContent = (res.faces || 0) + ' игроков';
-      if ($('visionAttentionBadge')) {
-        let badge = 'Внимание';
-        if (res.attention === 'looking_down') badge = 'Вниз / телефон';
-        else if (res.attention === 'looking_away') badge = 'Отвлёкся';
-        else if (res.surprised) badge = 'Шок / удивление';
-        else if (res.tense) badge = 'Напряжение / саспенс';
-        else if (res.speaking) badge = 'Говорит';
-        else if (res.smiling) badge = 'Улыбка / азарт';
-        else if (res.tired) badge = 'Усталость';
-        else if (res.neutral) badge = 'Спокоен / фокус';
-        else if (res.attention === 'focused') badge = 'На мастера';
-        $('visionAttentionBadge').textContent = badge;
+      const nFaces = res.faces || 0;
+      if ($('visionFacesText')) {
+        $('visionFacesText').textContent = en ? `${nFaces} ${nFaces === 1 ? 'player' : 'players'}` : `${nFaces} игр.`;
       }
-      if ($('visionSummaryText')) $('visionSummaryText').textContent = res.summary || 'Мастер наблюдает за столом.';
+      if ($('visionEngineBadge')) {
+        $('visionEngineBadge').textContent = res.engine === 'apple_vision'
+          ? 'Apple Neural Engine'
+          : (res.engine === 'python' ? 'Local CV' : t('visionEngineNote'));
+      }
+      if ($('visionAttentionBadge')) {
+        let key = 'visionAttention';
+        if (res.attention === 'looking_down') key = 'visionPhone';
+        else if (res.attention === 'looking_away') key = 'visionAway';
+        else if (res.surprised) key = 'visionSurprised';
+        else if (res.tense) key = 'visionTense';
+        else if (res.speaking) key = 'visionSpeaking';
+        else if (res.smiling) key = 'visionSmile';
+        else if (res.tired) key = 'visionTired';
+        else if (res.neutral) key = 'visionCalm';
+        $('visionAttentionBadge').textContent = t(key);
+      }
+      if ($('visionSummaryText')) $('visionSummaryText').textContent = res.summary || (en ? 'DM is observing the table.' : 'Мастер наблюдает за столом.');
     }
   } catch (err) {
     // Silent catch on background analyze
@@ -2610,7 +2785,8 @@ async function startVisionCamera() {
     if ($('visionIndicatorBtn')) $('visionIndicatorBtn').classList.remove('off');
     if ($('visionLabel')) $('visionLabel').textContent = t('visionOn');
     if ($('visionToggleInput')) $('visionToggleInput').checked = true;
-    if ($('visionSummaryText')) $('visionSummaryText').textContent = 'Камера подключена. Наблюдение за столом активно.';
+    const en = getLanguage() === 'en';
+    if ($('visionSummaryText')) $('visionSummaryText').textContent = en ? 'Camera active. Observing the table.' : 'Камера подключена. Наблюдение за столом активно.';
     if (visionTimer) clearInterval(visionTimer);
     // Continuous background monitoring every 8 seconds
     visionTimer = setInterval(() => {
@@ -2621,7 +2797,7 @@ async function startVisionCamera() {
   } catch (err) {
     console.warn('Vision camera access denied or unavailable:', err);
     stopVisionCamera(false);
-    if ($('visionSummaryText')) $('visionSummaryText').textContent = 'Доступ к веб-камере не предоставлен.';
+    if ($('visionSummaryText')) $('visionSummaryText').textContent = getLanguage() === 'en' ? 'Camera access denied or unavailable.' : 'Доступ к веб-камере не предоставлен.';
   }
 }
 

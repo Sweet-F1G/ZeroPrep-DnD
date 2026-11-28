@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / 'dist'
-VERSION = 'v0.10.0'
+VERSION = 'v0.10.1'
 
 # Do not label an old app bundle as a new release. Build it first, then package.
 app_src = ROOT / 'Skazitel.app'

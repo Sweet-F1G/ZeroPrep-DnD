@@ -1036,34 +1036,31 @@ const serverHandler=async(req,res)=>{
    if(!base64Data)throw Error('Нет изображения для анализа');
    const buffer=Buffer.from(base64Data,'base64');
    if(buffer.length<100||buffer.length>10000000)throw Error('Некорректный размер изображения');
-   const helperCandidates=[
-    path.join(root,'VisionHelper.exe'),
-    path.join(root,'VisionHelper'),
-    path.join(root,'src','VisionHelper.exe'),
-    path.join(root,'src','VisionHelper'),
-    path.join(root,'src','vision_helper.py'),
-    path.join(root,'vision_helper.py'),
-    path.join(root,'..','VisionHelper'),
-    path.join(process.resourcesPath||'','VisionHelper')
-   ];
-   const helperPath=helperCandidates.find(p=>fsSync.existsSync(p));
+   const isWin=process.platform==='win32';
+   const nativeCandidates=isWin
+    ?[path.join(root,'VisionHelper.exe'),path.join(root,'src','VisionHelper.exe'),path.join(root,'..','VisionHelper.exe'),path.join(process.resourcesPath||'','VisionHelper.exe')]
+    :[path.join(root,'VisionHelper'),path.join(root,'..','VisionHelper'),path.join(root,'src','VisionHelper'),path.join(process.resourcesPath||'','VisionHelper')];
+   const pythonCandidates=isWin||process.platform==='linux'
+    ?[path.join(root,'src','vision_helper.py'),path.join(root,'vision_helper.py')]
+    :[path.join(root,'src','vision_helper.py'),path.join(root,'vision_helper.py')];
+   const helperPath=[...nativeCandidates,...pythonCandidates].find(p=>p&&fsSync.existsSync(p));
    const analysis=await new Promise(resolve=>{
     try{
      if(!helperPath){
-      return resolve({faces:0,summary:'Локальный VisionHelper недоступен'});
+      return resolve({faces:0,engine:'none',summary:process.platform==='darwin'?'Нативный Apple VisionHelper не найден':'Локальный VisionHelper недоступен'});
      }
      const isPy=helperPath.endsWith('.py');
-     const cmd=isPy?(process.platform==='win32'?'python':'python3'):helperPath;
+     const cmd=isPy?(isWin?'python':'python3'):helperPath;
      const cmdArgs=isPy?[helperPath]:[];
      const p=spawn(cmd,cmdArgs,{stdio:['pipe','pipe','ignore']});
      let out='';
      p.stdout.on('data',chunk=>{out+=chunk;});
-     p.on('error',err=>resolve({faces:0,summary:'Локальный VisionHelper недоступен',error:err.message}));
+     p.on('error',err=>resolve({faces:0,engine:isPy?'python':'apple_vision',summary:'Локальный VisionHelper недоступен',error:err.message}));
      p.on('close',()=>{
       try{
-       resolve(JSON.parse(out.trim()));
+       resolve({engine:isPy?'python':'apple_vision',...JSON.parse(out.trim())});
       }catch(e){
-       resolve({faces:0,summary:'За столом никого не видно',raw:out});
+       resolve({faces:0,engine:isPy?'python':'apple_vision',summary:'За столом никого не видно',raw:out});
       }
      });
      p.stdin.end(buffer);

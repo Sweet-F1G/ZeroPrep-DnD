@@ -24,9 +24,14 @@ def main():
         import numpy as np
         import cv2
     except ImportError:
+        msg = (
+            "Для локального зрения установите: pip install opencv-python mediapipe"
+            if sys.platform.startswith("win")
+            else "Fallback Python Vision недоступен (ожидается Apple Neural Engine VisionHelper)"
+        )
         print(json.dumps({
             "faces": 0,
-            "summary": "Для локального зрения на Windows установите: pip install opencv-python mediapipe"
+            "summary": msg
         }, ensure_ascii=False))
         return
 

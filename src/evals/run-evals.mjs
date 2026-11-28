@@ -176,7 +176,7 @@ export async function runOfflineEvals() {
     const gmLeakRate = secretLeakCount > 0 || !graphFilteredGm ? 1 : 0;
 
     return {
-      version: 'v0.10.0',
+      version: 'v0.10.1',
       timestamp: new Date().toISOString(),
       metrics: {
         srdCases: nRag,

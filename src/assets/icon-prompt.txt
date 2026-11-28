@@ -1,5 +1,5 @@
-Generated with the built-in imagegen tool.
+Generated with the built-in imagegen tool for Skazitel Atelier v0.10.1.
 
-Use case: stylized-concept. Asset type: final macOS application icon for a Russian fantasy tabletop RPG storyteller application. Create one polished square icon, a large beautifully crafted twenty-sided D20 die, dark emerald enamel triangular faces with luminous antique gold bevels and a clearly engraved gold numeral 20 on the main front triangular face. Strong readable silhouette, premium tactile 3D fantasy artifact, subtle warm magical light at the edges. Centered single die occupying about 75% of square. Background is a deep forest-green rounded square macOS icon tile, with fully transparent outside corners and a restrained soft shadow. Match a dark forest green and muted gold application aesthetic. Clean elegant composition legible at 32px, no extra objects, no writing except the number 20, no branding or watermark. Square 1024x1024.
+Dark midnight obsidian-slate rounded squircle tile framed by a hairline antique-brass bevel, featuring a dimensional antique-brass & warm ivory D20 icosahedron die (engraved gold "20" on front facet) hovering above an open warm vellum grimoire and luminous four-pointed storyteller star glow.
 
-Transparent background: true. Generated original retained; ICNS representations resized for macOS packaging.
+Transparent RGBA 1024x1024 PNG with soft outer drop shadow; multi-size Apple ICNS packaged via iconutil.
