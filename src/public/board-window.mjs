@@ -111,6 +111,7 @@ function renderBoardPane(c) {
   renderTabletopBoard($('bwBoardMount'), {
     map: activeMap,
     characters: c?.characters || [],
+    images: c?.images || [],
     initiative: c?.initiative || null,
     interactive: true,
     zoomFit,

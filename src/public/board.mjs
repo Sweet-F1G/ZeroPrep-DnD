@@ -1,4 +1,5 @@
 // Shared Tabletop Board & World Cartography Renderer (Desktop DM + LAN Player Companion)
+import { mountDioramaBoard, isWebGLSupported } from './board3d.mjs';
 
 const isRuUi = () => (typeof document !== 'undefined' && document.documentElement?.lang === 'ru')
   || (typeof localStorage !== 'undefined' && localStorage.getItem('skazitel-lang') === 'ru');
@@ -182,12 +183,22 @@ function aoeAffectedCells(originX, originY, targetX, targetY, shape, width, heig
 }
 
 const boardStateByContainer = new WeakMap();
+const boardStateBySlot = new Map();
+
+function getSavedBoardViewMode() {
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('skazitel-board-view') : null;
+    if (saved === '2d' || saved === '3d') return saved;
+  } catch {}
+  return '3d';
+}
 
 export function renderTabletopBoard(container, opts = {}) {
   if (!container) return;
   const {
     map,
     characters = [],
+    images = [],
     initiative = null,
     interactive = false,
     zoomFit = true,
@@ -199,7 +210,8 @@ export function renderTabletopBoard(container, opts = {}) {
     onSelectToken
   } = opts;
 
-  let local = boardStateByContainer.get(container);
+  const slotKey = container.id || container.dataset?.boardSlot || '';
+  let local = slotKey ? boardStateBySlot.get(slotKey) : boardStateByContainer.get(container);
   if (!local) {
     local = {
       tool: 'move',       // 'move' | 'ruler' | 'aoe' | 'fog' | 'terrain' | 'add'
@@ -208,10 +220,14 @@ export function renderTabletopBoard(container, opts = {}) {
       selectedTokenId: null,
       rulerStart: null,
       rulerEnd: null,
-      addKind: 'enemy'
+      addKind: 'enemy',
+      viewMode: getSavedBoardViewMode()
     };
-    boardStateByContainer.set(container, local);
+    if (slotKey) boardStateBySlot.set(slotKey, local);
+    else boardStateByContainer.set(container, local);
   }
+  const can3D = isWebGLSupported();
+  const use3D = can3D && local.viewMode === '3d';
 
   if (!map) {
     container.innerHTML = `<div class="tb-empty">
@@ -288,8 +304,10 @@ export function renderTabletopBoard(container, opts = {}) {
         <select class="tb-sub-select" data-tb-terrain>
           <option value="wall" ${local.terrainType === 'wall' ? 'selected' : ''}>🧱 Стена / Укрытие</option>
           <option value="forest" ${local.terrainType === 'forest' ? 'selected' : ''}>🌲 Лес (укрытие)</option>
-          <option value="water" ${local.terrainType === 'water' ? 'selected' : ''}>🌊 Вода / Река</option>
-          <option value="fire" ${local.terrainType === 'fire' ? 'selected' : ''}>🔥 Огонь / Опасность</option>
+          <option value="water" ${local.terrainType === 'water' ? 'selected' : ''}>🌊 Вода</option>
+          <option value="river" ${local.terrainType === 'river' ? 'selected' : ''}>〰️ Река</option>
+          <option value="fire" ${local.terrainType === 'fire' ? 'selected' : ''}>🔥 Огонь / Факел</option>
+          <option value="altar" ${local.terrainType === 'altar' ? 'selected' : ''}>✨ Алтарь</option>
           <option value="mountain" ${local.terrainType === 'mountain' ? 'selected' : ''}>⛰️ Горы</option>
           <option value="road" ${local.terrainType === 'road' ? 'selected' : ''}>🛤️ Дорога</option>
           <option value="door" ${local.terrainType === 'door' ? 'selected' : ''}>🚪 Дверь</option>
@@ -371,8 +389,12 @@ export function renderTabletopBoard(container, opts = {}) {
       </svg>`;
     }
 
-    const innerContent = hero?.portraitDataUrl
-      ? `<img class="tb-fig-portrait" src="${esc(hero.portraitDataUrl)}" alt="${esc(tok.label)}">`
+    const readyPortrait = hero
+      ? [...images].reverse().find(im => im.kind === 'portrait' && im.characterId === hero.id && im.status === 'ready' && im.file)
+      : null;
+    const portraitSrc = hero?.portraitDataUrl || hero?.avatar || (readyPortrait ? `/images/${readyPortrait.file}` : '');
+    const innerContent = portraitSrc
+      ? `<img class="tb-fig-portrait" src="${esc(portraitSrc)}" alt="${esc(tok.label)}">`
       : `<span class="tb-fig-glyph">${isDead ? '💀' : kind === 'hero' ? esc((tok.label || 'Г').slice(0, 2).toUpperCase()) : kind === 'enemy' ? '👹' : kind === 'object' ? '📦' : kind === 'marker' ? '🚩' : '🧙'}</span>`;
 
     const hpText = Number.isFinite(info.hp) ? `ОЗ ${info.hp}${info.maxHp ? '/' + info.maxHp : ''}${info.tempHp ? ' +' + info.tempHp : ''}` : '';
@@ -420,17 +442,16 @@ export function renderTabletopBoard(container, opts = {}) {
     </div>`;
   }
 
-  container.innerHTML = `<div class="tb-wrapper ${world ? 'is-world' : 'is-tactical'} biome-${esc(biome)}">
-    <div class="tb-header-meta">
-      <div>
-        <strong class="tb-map-title">${world ? '📜' : '⚔️'} ${esc(map.name || B('Карта стола', 'Tabletop Map'))}</strong>
-        <span class="tb-map-sub">${world ? B('Региональная карта мира', 'Regional World Map') : B('Тактическое поле', 'Tactical Grid')} · ${w}×${h} · ${B('1 кл.', '1 sq')} = ${unitStep} ${unitLabel}${map.fogOfWar ? ` · 🌫️ ${B('Туман', 'Fog')}` : ''}</span>
-      </div>
-      ${rulerBanner}
-    </div>
-    ${toolbarHtml}
-    <div class="tb-table-frame">
-      <div class="tb-board-scroll">
+  const viewSwitchHtml = can3D
+    ? `<div class="tb-view-switch" role="group" aria-label="${B('Режим отображения доски', 'Board view mode')}">
+        <button type="button" class="tb-view-btn ${use3D ? 'active' : ''}" data-tb-view="3d" title="${B('Интерактивная 3D-диорама стола с освещением, фигурками и 3D-кубиком', 'Interactive 3D tabletop diorama with lighting, miniatures and 3D dice')}">🧊 ${B('3D Стол', '3D Table')}</button>
+        <button type="button" class="tb-view-btn ${!use3D ? 'active' : ''}" data-tb-view="2d" title="${B('Классическая 2D тактическая сетка', 'Classic 2D tactical grid')}">🗺️ ${B('2D Сетка', '2D Grid')}</button>
+      </div>`
+    : '';
+
+  const stageBodyHtml = use3D
+    ? `<div class="tb-3d-host" data-tb-3d-host></div>`
+    : `<div class="tb-board-scroll">
         <div class="tb-coord-wrap" style="width:${boardW + 22}px">
           <div class="tb-col-coords">${colLabels}</div>
           <div class="tb-row-and-stage">
@@ -445,7 +466,22 @@ export function renderTabletopBoard(container, opts = {}) {
             </div>
           </div>
         </div>
+      </div>`;
+
+  container.innerHTML = `<div class="tb-wrapper ${world ? 'is-world' : 'is-tactical'} ${use3D ? 'is-3d-mode' : 'is-2d-mode'} biome-${esc(biome)}">
+    <div class="tb-header-meta">
+      <div>
+        <strong class="tb-map-title">${world ? '📜' : '⚔️'} ${esc(map.name || B('Карта стола', 'Tabletop Map'))}</strong>
+        <span class="tb-map-sub">${world ? B('Региональная карта мира', 'Regional World Map') : B('Тактическое поле', 'Tactical Grid')} · ${w}×${h} · ${B('1 кл.', '1 sq')} = ${unitStep} ${unitLabel}${map.fogOfWar ? ` · 🌫️ ${B('Туман', 'Fog')}` : ''}</span>
       </div>
+      <div class="tb-header-right">
+        ${rulerBanner}
+        ${viewSwitchHtml}
+      </div>
+    </div>
+    ${toolbarHtml}
+    <div class="tb-table-frame">
+      ${stageBodyHtml}
     </div>
     ${inspectorHtml}
     <div class="tb-legend">
@@ -454,24 +490,123 @@ export function renderTabletopBoard(container, opts = {}) {
       <span><i class="tb-dot tb-dot-npc"></i> NPC</span>
       <span><i class="tb-dot tb-dot-object"></i> ${B('Объекты', 'Objects')}</span>
       ${world ? `<span><i class="tb-line-sample"></i> ${B('Тракт / Река', 'Road / River')}</span>` : ''}
+      ${use3D ? `<span class="tb-3d-hint">${B('Мышь: вращение · Колесо: зум · Shift: сдвиг', 'Drag: orbit · Wheel: zoom · Shift: pan')}</span>` : ''}
     </div>
   </div>`;
 
+  container.querySelectorAll('[data-tb-view]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      local.viewMode = btn.dataset.tbView === '2d' ? '2d' : '3d';
+      try { localStorage.setItem('skazitel-board-view', local.viewMode); } catch {}
+      renderTabletopBoard(container, opts);
+    });
+  });
+
+  const fireInspect = (x, y) => {
+    if (!opts.onInspectCell) return;
+    const refHero = heroTokens[0];
+    const heroDistance = refHero ? computeDistanceFeet(refHero.x, refHero.y, x, y, unitStep) : null;
+    const ter = terrainMap.get(`${x},${y}`);
+    const cellTokens = (map.tokens || []).filter(t => t.x === x && t.y === y);
+    opts.onInspectCell({
+      x, y,
+      coord: `${colLetter(x)}${y + 1}`,
+      tokens: cellTokens,
+      terrainLabel: ter ? (ter.label || TERRAIN_META[ter.type]?.label || ter.type) : '',
+      heroDistance
+    });
+  };
+
+  const handleCellAction = (x, y) => {
+    if (!interactive) {
+      fireInspect(x, y);
+      return;
+    }
+    if (local.tool === 'move' && local.selectedTokenId) {
+      const tid = local.selectedTokenId;
+      local.selectedTokenId = null;
+      onMoveToken?.(tid, x, y, map);
+      return;
+    }
+    if (local.tool === 'ruler') {
+      if (!local.rulerStart || local.rulerEnd) { local.rulerStart = { x, y }; local.rulerEnd = null; }
+      else local.rulerEnd = { x, y };
+      renderTabletopBoard(container, opts);
+      return;
+    }
+    if (local.tool === 'aoe') {
+      if (!local.rulerStart) local.rulerStart = heroTokens[0] || { x: Math.floor(w / 2), y: Math.floor(h / 2) };
+      local.rulerEnd = { x, y };
+      renderTabletopBoard(container, opts);
+      return;
+    }
+    if (local.tool === 'fog' && map.fogOfWar) {
+      onToggleFogCell?.(x, y, !isCellRevealed(x, y), map);
+      return;
+    }
+    if (local.tool === 'terrain') {
+      onPaintTerrain?.(x, y, local.terrainType, map);
+      return;
+    }
+    if (local.tool === 'add') {
+      const input = container.querySelector('[data-tb-add-label]');
+      const label = (input?.value || '').trim() || (local.addKind === 'enemy' ? 'Враг' : local.addKind === 'object' ? 'Сундук' : local.addKind === 'marker' ? 'Точка' : 'Путник');
+      onUpsertToken?.({ label, kind: local.addKind, x, y }, map);
+    }
+  };
+
+  const handleTokenClick = (tid, x, y) => {
+    if (!interactive) {
+      fireInspect(x, y);
+      return;
+    }
+    if (local.tool === 'ruler') {
+      const pt = { x, y };
+      if (!local.rulerStart || local.rulerEnd) { local.rulerStart = pt; local.rulerEnd = null; }
+      else local.rulerEnd = pt;
+      renderTabletopBoard(container, opts);
+      return;
+    }
+    if (local.tool === 'fog' || local.tool === 'terrain') {
+      if (local.tool === 'fog') onToggleFogCell?.(x, y, !isCellRevealed(x, y), map);
+      else onPaintTerrain?.(x, y, local.terrainType, map);
+      return;
+    }
+    local.selectedTokenId = local.selectedTokenId === tid ? null : tid;
+    onSelectToken?.(tid, map);
+    renderTabletopBoard(container, opts);
+  };
+
+  if (use3D) {
+    const host3d = container.querySelector('[data-tb-3d-host]');
+    const mounted = mountDioramaBoard(host3d, slotKey || 'default-board', map, {
+      characters,
+      images,
+      initiative,
+      interactive,
+      world,
+      unitStep,
+      unitLabel,
+      aoeSet,
+      localState: local,
+      isCellRevealed,
+      onMoveToken: (tid, nx, ny, m) => {
+        local.selectedTokenId = null;
+        onMoveToken?.(tid, nx, ny, m);
+      },
+      onClickCell3D: handleCellAction,
+      onClickToken3D: handleTokenClick,
+      onBoardDiceRolled: opts.onBoardDiceRolled
+    });
+    if (!mounted) {
+      local.viewMode = '2d';
+      renderTabletopBoard(container, opts);
+      return;
+    }
+  }
+
   if (!interactive) {
-    if (opts.onInspectCell) {
-      const fireInspect = (x, y) => {
-        const refHero = heroTokens[0];
-        const heroDistance = refHero ? computeDistanceFeet(refHero.x, refHero.y, x, y, unitStep) : null;
-        const ter = terrainMap.get(`${x},${y}`);
-        const cellTokens = (map.tokens || []).filter(t => t.x === x && t.y === y);
-        opts.onInspectCell({
-          x, y,
-          coord: `${colLetter(x)}${y + 1}`,
-          tokens: cellTokens,
-          terrainLabel: ter ? (ter.label || TERRAIN_META[ter.type]?.label || ter.type) : '',
-          heroDistance
-        });
-      };
+    if (!use3D && opts.onInspectCell) {
       container.querySelectorAll('.tb-cell').forEach(cell => {
         cell.addEventListener('click', () => fireInspect(Number(cell.dataset.x), Number(cell.dataset.y)));
       });

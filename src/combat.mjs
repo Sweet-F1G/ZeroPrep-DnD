@@ -1,6 +1,18 @@
 import {randomUUID} from 'node:crypto';
 import {integer,triggerConcentrationCheck} from './rules.mjs';
 
+export function syncEnemyTokenStats(c,enemy){
+ if(!enemy?.id||!Array.isArray(c?.maps))return;
+ for(const m of c.maps){
+  for(const t of m.tokens||[]){
+   if(t.id===enemy.id&&t.kind==='enemy'){
+    if(Number.isInteger(enemy.hp))t.hp=enemy.hp;
+    if(Number.isInteger(enemy.maxHp))t.maxHp=enemy.maxHp;
+    if(Number.isInteger(enemy.ac))t.ac=enemy.ac;
+   }
+  }
+ }
+}
 // Hero statistics have one source of truth: the character sheet.
 export function combatView(c){
  if(!c.initiative)return null;
@@ -36,7 +48,7 @@ export function performAttack(c,input){
  let absorbedTempHp=0,hpAfter=hpBefore,concCheck=null;
  if(hit){
   if(targetHero){absorbedTempHp=Math.min(targetHero.tempHp||0,damage);targetHero.tempHp=(targetHero.tempHp||0)-absorbedTempHp;targetHero.hp=Math.max(0,targetHero.hp-(damage-absorbedTempHp));if(!targetHero.hp)targetHero.concentration='';else concCheck=triggerConcentrationCheck(c,targetHero,damage);hpAfter=targetHero.hp;}
-  else {target.hp=Math.max(0,target.hp-damage);hpAfter=target.hp;}
+  else {target.hp=Math.max(0,target.hp-damage);hpAfter=target.hp;syncEnemyTokenStats(c,target);}
  }
  const result={actorId:actor.id,targetId:target.id,actorName:actorHero?.name||actor.name,targetName:targetHero?.name||target.name,rolls:[...input.rolls],mode,natural,attackBonus,total,ac,hit,critical,damage:hit?damage:0,absorbedTempHp,hpBefore,hpAfter,label:String(input.label||'Атака').trim().slice(0,100),...(concCheck?{concentrationCheck:concCheck}:{})};
  c.journal.push({id:randomUUID(),role:'system',text:`⚔️ ${result.actorName} → ${result.targetName}: ${result.label}, d20 ${natural} + ${attackBonus} = ${total} против КД ${ac}; ${hit?(critical?'критическое попадание':'попадание')+', урон '+damage+(absorbedTempHp?' (временные HP поглотили '+absorbedTempHp+')':''):'промах'}. HP цели ${hpBefore} → ${hpAfter}.${concCheck?` Требуется спасбросок Телосложения (Сл ${concCheck.dc}) для концентрации!`:''}`,at:new Date().toISOString()});

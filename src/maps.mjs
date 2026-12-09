@@ -1,6 +1,6 @@
 import {integer,findHero} from './rules.mjs';
 const text=(v,n)=>String(v||'').trim().slice(0,n);
-const TERRAIN_TYPES=new Set(['wall','water','deep-water','forest','road','fire','stone','pit','bridge','door','settlement','mountain','ruins','swamp','wood','grass','sand','snow']);
+const TERRAIN_TYPES=new Set(['wall','water','deep-water','river','forest','road','fire','stone','pit','bridge','door','settlement','mountain','ruins','altar','swamp','wood','grass','sand','snow']);
 const BIOMES=new Set(['dungeon','forest','tavern','city','mountains','coast','ruins','overworld','cavern','shelter']);
 const ROUTE_STYLES=new Set(['road','river','trail','sea']);
 
@@ -18,16 +18,17 @@ export function inferBiome(name='',description='',kind='tactical'){
 }
 
 export function gameMap(value,c){
+ const camp=Array.isArray(c)?{characters:c}:c;
  const id=text(value.id,100),name=text(value.name,120);if(!id||!name)throw Error('Карта требует постоянный id и название');
  const width=integer(value.width??12,2,40),height=integer(value.height??12,2,40);
  const feetPerCell=integer(value.feetPerCell??5,1,100000);
  if(!Array.isArray(value.tokens||[])||(value.tokens||[]).length>100)throw Error('Не больше 100 маркеров на карте');
  const tokens=(value.tokens||[]).map(t=>{
-  const hero=t.characterId?findHero(c,t.characterId):null;
+  const hero=t.characterId?findHero(camp,t.characterId):null;
   if(t.characterId&&!hero)throw Error('Герой маркера не найден');
   const characterId=hero?hero.id:null;
   const tid=text(t.id,100);if(!tid)throw Error('Маркер требует id');
-  const out={id:tid,label:text(t.label,80),characterId,x:integer(t.x,0,width-1),y:integer(t.y,0,height-1),kind:['hero','enemy','object'].includes(t.kind)?t.kind:'object'};
+  const out={id:tid,label:text(t.label,80),characterId,x:integer(t.x,0,width-1),y:integer(t.y,0,height-1),kind:['hero','enemy','npc','object','marker'].includes(t.kind)?t.kind:'object'};
   if(t.size!==undefined&&[1,2,3].includes(Number(t.size))&&Number(t.size)!==1)out.size=Number(t.size);
   if(Number.isInteger(t.hp)&&t.hp>=0&&t.hp<=9999)out.hp=t.hp;
   if(Number.isInteger(t.maxHp)&&t.maxHp>=1&&t.maxHp<=9999)out.maxHp=t.maxHp;

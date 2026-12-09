@@ -18,3 +18,6 @@ Recorded Sound Effects (SFX):
 - Physical Dice Recordings (diceroll / dice_1): Aarith & mcweaselson / OpenGameArt, CC0 / MIT License.
 - Fail & blunder effects: Aarith / Wesnoth, CC0 / CC-BY-SA.
 
+
+3D Engine:
+- Three.js r170 (https://threejs.org), Copyright © 2010-2026 Three.js authors, MIT License.

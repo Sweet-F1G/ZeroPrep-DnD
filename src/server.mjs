@@ -1,7 +1,7 @@
 import {spokenRoll} from './public/voice-input.mjs';
 import {AudioStreams} from './audio-stream.mjs';
 import {gameMap,moveMapToken} from './maps.mjs';
-import {combatView,performAttack} from './combat.mjs';
+import {combatView,performAttack,syncEnemyTokenStats} from './combat.mjs';
 import {applyScenario} from './scenarios.mjs';
 import {buildPortraitPrompt} from './public/portrait-prompt.mjs';
 import {dmState,publicDM,worldRecord,dmAction} from './dm-state.mjs';import {heroRecords} from './progression.mjs';
@@ -196,7 +196,7 @@ const serverHandler=async(req,res)=>{
      }
     }catch{res.writeHead(404);return res.end();}
    }
-    const assets={'/':'index.html','/board':'board.html','/board.html':'board.html','/board-window.mjs':'board-window.mjs','/app.js':'app.js','/board.mjs':'board.mjs','/board.css':'board.css','/studio.css':'studio.css','/graph-view.mjs':'graph-view.mjs','/i18n.mjs':'i18n.mjs','/ambient-sound.mjs':'ambient-sound.mjs','/sfx.mjs':'sfx.mjs','/style.css':'style.css','/voice-input.mjs':'voice-input.mjs','/speech-prefetch.mjs':'speech-prefetch.mjs','/live-voice.mjs':'live-voice.mjs','/rule-data.mjs':'rule-data.mjs','/attribution.txt':'attribution.txt','/player':'player.html','/player.html':'player.html','/player.js':'player.js','/player.css':'player.css','/qrcode.js':'qrcode.js'};
+    const assets={'/':'index.html','/board':'board.html','/board.html':'board.html','/board-window.mjs':'board-window.mjs','/app.js':'app.js','/board.mjs':'board.mjs','/board3d.mjs':'board3d.mjs','/dice3d.mjs':'dice3d.mjs','/three.mjs':'three.mjs','/board.css':'board.css','/studio.css':'studio.css','/graph-view.mjs':'graph-view.mjs','/i18n.mjs':'i18n.mjs','/ambient-sound.mjs':'ambient-sound.mjs','/sfx.mjs':'sfx.mjs','/style.css':'style.css','/voice-input.mjs':'voice-input.mjs','/speech-prefetch.mjs':'speech-prefetch.mjs','/live-voice.mjs':'live-voice.mjs','/rule-data.mjs':'rule-data.mjs','/attribution.txt':'attribution.txt','/player':'player.html','/player.html':'player.html','/player.js':'player.js','/player.css':'player.css','/qrcode.js':'qrcode.js'};
     let file=assets[url.pathname];
     if(!file&&/^\/[a-zA-Z0-9_-]+\.(?:mjs|js|css|txt)$/.test(url.pathname)){
      const candidate=url.pathname.slice(1);
@@ -386,7 +386,7 @@ const serverHandler=async(req,res)=>{
      const roll=hasHeroRolls?b.heroRolls[h.id]:Math.floor(Math.random()*20)+1;
      combatants.push({id:h.id,characterId:h.id,name:h.name,initiative:roll+mod,roll,mod,kind:'hero',hp:h.hp,maxHp:h.maxHp,avatar:h.avatar||''});
     }
-    const map=c.maps?.[0];
+    const map=(b.mapId&&(c.maps||[]).find(m=>m.id===b.mapId))||(c.maps||[]).find(m=>m.kind!=='world')||c.maps?.[0];
     if(Array.isArray(b.enemies)&&b.enemies.length){
      for(const en of b.enemies){
       const roll=Math.floor(Math.random()*20)+1;
@@ -395,8 +395,12 @@ const serverHandler=async(req,res)=>{
     }else if(map?.tokens){
      const enemies=map.tokens.filter(t=>t.kind==='enemy');
      for(const en of enemies){
+      const maxHp=integer(Number.isInteger(en.maxHp)?en.maxHp:(Number.isInteger(en.hp)&&en.hp>0?en.hp:15),1,9999,'Максимум HP противника');
+      const hp=integer(Number.isInteger(en.hp)?Math.min(maxHp,en.hp):maxHp,0,maxHp,'HP противника');
+      if(hp<=0)continue;
+      const ac=integer(Number.isInteger(en.ac)?en.ac:12,0,50,'КД противника');
       const roll=Math.floor(Math.random()*20)+1;
-      combatants.push({id:en.id,name:en.label||'Враг',initiative:roll,roll,mod:0,kind:'enemy',hp:15,maxHp:15,ac:12});
+      combatants.push({id:en.id,name:en.label||'Враг',initiative:roll,roll,mod:0,kind:'enemy',hp,maxHp,ac});
      }
     }
     if(new Set(combatants.map(x=>x.id)).size!==combatants.length)throw Error('Повторяющийся ID участника боя');
@@ -420,7 +424,7 @@ const serverHandler=async(req,res)=>{
     assertCombatReady(c);
     const enemy=c.initiative.combatants.find(x=>x.id===b.combatantId&&x.kind==='enemy');if(!enemy)throw Error('Противник не найден');
     const ac=integer(b.ac,0,50,'КД противника'),maxHp=integer(b.maxHp,1,9999,'Максимум HP противника'),hp=integer(b.hp,0,maxHp,'HP противника');
-    checkpoint(c);Object.assign(enemy,{ac,hp,maxHp});
+    checkpoint(c);Object.assign(enemy,{ac,hp,maxHp});syncEnemyTokenStats(c,enemy);
     c.journal.push({id:randomUUID(),role:'system',text:`⚔️ Параметры ${enemy.name}: КД ${ac}, HP ${hp}/${maxHp}.`,playerText:'⚔️ Состояние боя обновлено.',at:new Date().toISOString()});
     await commitCampaign(c);broadcast('combat-update',{campaignId:c.id,initiative:combatView(c)});
     return json(res,{ok:true,initiative:combatView(c)});
@@ -447,8 +451,12 @@ const serverHandler=async(req,res)=>{
     assertCombatReady(c);
     checkpoint(c);
     let {round,turnIndex,combatants}=c.initiative;
-    turnIndex++;
-    if(turnIndex>=combatants.length){round++;turnIndex=0;}
+    const combatantHp=cb=>cb.kind==='hero'?(c.characters.find(h=>h.id===(cb.characterId||cb.id))?.hp??cb.hp??0):(cb.hp??1);
+    for(let step=0;step<combatants.length;step++){
+     turnIndex++;
+     if(turnIndex>=combatants.length){round++;turnIndex=0;}
+     if(combatantHp(combatants[turnIndex])>0)break;
+    }
     c.initiative.round=round;c.initiative.turnIndex=turnIndex;
     const current=combatants[turnIndex];
     const turnMsg=`⚔️ Раунд ${round} · Ход переходит к: ${current.name}!`;
@@ -503,7 +511,7 @@ const serverHandler=async(req,res)=>{
       c.maps=c.maps||[];
       let map=c.maps.find(m=>m.id===b.mapId)||[...c.maps].reverse().find(m=>m.kind!=='world')||c.maps[0];
       if(!map){
-       map=gameMap({id:'map-'+randomUUID().slice(0,8),name:c.dm?.location||enc.name||'Стычка',kind:'tactical',biome:'forest',width:14,height:10});
+       map=gameMap({id:'map-'+randomUUID().slice(0,8),name:c.dm?.location||enc.name||'Стычка',kind:'tactical',biome:'forest',width:14,height:10},c);
        c.maps.push(map);
       }
       const taken=new Set((map.tokens||[]).map(t=>`${t.x},${t.y}`));
@@ -634,7 +642,7 @@ const serverHandler=async(req,res)=>{
      else list.push(nextToken);
      map.tokens=list;
     }
-    c.maps[targetIdx]=gameMap(map,c.characters||[]);
+    c.maps[targetIdx]=gameMap(map,c);
     await commitCampaign(c);
     return json(res,{ok:true,map:c.maps[targetIdx]});
    }
@@ -677,7 +685,7 @@ const serverHandler=async(req,res)=>{
     if(text.length>6000)throw Error('Слишком длинное действие');
     const hero=c.characters.find(h=>h.id===b.characterId);
     if(!hero)throw Error('Персонаж не найден');
-    interruptDelivery(c);
+    if(!b.interrupted&&c.sessionZero&&!c.sessionZero.complete&&c.delivery){while(c.delivery)advanceDelivery(c,c.delivery.id,c.delivery.index);}else interruptDelivery(c);
     if(c.proposals?.length)throw Error('Сначала подтвердите или отклоните изменения HP');
     let raw=b.raw;
     if(c.pending){
@@ -707,7 +715,7 @@ const serverHandler=async(req,res)=>{
     costRequests++;
     let reply;
     try{
-     reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,{...b,text},roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback,{roll,isWhisper});
+     reply=localReply?{narration:localReply,changes:[]}:config.provider==='demo'?demoReply(c,{...b,text},roll):await generate({...config},{...keys},c,observe,speechCallback,speechCallback,{roll,isWhisper,ragStore:campaignStore.rag});
      if(isWhisper&&reply?.narration){
       reply.narration=`🤫 [Шёпотом для ${hero.name}]: `+reply.narration;
      }
@@ -1150,7 +1158,8 @@ updateReactionClock(c,b);}
     checkpoint(c);sessionZeroTurn(c,b.text);
    }
    else if(url.pathname==='/api/turn'){
-    interruptDelivery(c);
+    if(!b.interrupted&&c.sessionZero&&!c.sessionZero.complete&&c.delivery){while(c.delivery)advanceDelivery(c,c.delivery.id,c.delivery.index);}else interruptDelivery(c);
+    if(c.proposals?.length)throw Error('Сначала подтвердите или отклоните изменения HP');
     if(typeof b.visionObservation==='string')c.visionObservation=b.visionObservation.slice(0,500);
     if(!c.characters.length&&(!c.sessionZero||c.sessionZero.complete))throw Error('Добавьте хотя бы одного героя');if(c.proposals.length)throw Error('Сначала подтвердите или отклоните изменения HP');
     if(b.reactionId&&b.reactionId!==c.reaction?.id)throw Error('Эта пауза уже завершена');

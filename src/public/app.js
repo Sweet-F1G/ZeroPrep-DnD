@@ -8,6 +8,7 @@ import {ambientEngine} from '/ambient-sound.mjs';
 import {playSfx, toggleSfx, isSfxEnabled} from '/sfx.mjs';
 import {translations, getLanguage, setLanguage, t, initLanguage, applyTranslations} from '/i18n.mjs';
 import {renderTabletopBoard, isWorldMap} from '/board.mjs';
+import {rollDiceInTray} from '/dice3d.mjs';
 import {renderMemoryGraphView} from '/graph-view.mjs';
 import {initKnowledgeUi} from '/knowledge-ui.mjs';
 let whisperMode=false, activeMapId=null, memoryGraphCache={key:'',graph:null};
@@ -179,6 +180,17 @@ function render(){
  if(lastVisibleHeroId!==selectedId){const card=document.querySelector('.hero.selected'),party=card?.closest('.party');if(card&&party){const r=card.getBoundingClientRect(),p=party.getBoundingClientRect();if(r.top<p.top)party.scrollTop+=r.top-p.top;else if(r.bottom>p.bottom)party.scrollTop+=r.bottom-p.bottom;}lastVisibleHeroId=selectedId;}
  $('speaker').innerHTML=c.characters.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('');$('speaker').value=selectedId;
  $('sessionZeroGuide').hidden=!c.sessionZero||c.sessionZero.complete;
+ const szReadyToFinish=Boolean(c.sessionZero&&!c.sessionZero.complete&&c.characters.length>0);
+ if($('completeSessionZeroBtn')){
+  $('completeSessionZeroBtn').hidden=!szReadyToFinish;
+  $('completeSessionZeroBtn').disabled=busy;
+  $('completeSessionZeroBtn').textContent=getLanguage()==='en'?'✦ Finish Session Zero & Start Play':'✦ Завершить подготовку и начать игру';
+ }
+ if($('headerCompleteSzBtn')){
+  $('headerCompleteSzBtn').hidden=!szReadyToFinish;
+  $('headerCompleteSzBtn').disabled=busy;
+  $('headerCompleteSzBtn').textContent=getLanguage()==='en'?'✦ Start Play':'✦ Начать игру';
+ }
  const boostNotice=$('sessionZeroBoostNotice');
  if(boostNotice){
   const boostActive=c.sessionZero&&!c.sessionZero.complete&&['openai','gemini'].includes(state.config.provider)&&/^(?:gpt-[56]|o[13]|gemini-(?:2\.5|3|4))/.test(state.config.model)&&state.config.sessionZeroBoost!=='off';
@@ -186,7 +198,7 @@ function render(){
  }
  $('partyHints').hidden=true;$('speaker').hidden=!!c.sessionZero&&!c.sessionZero.complete;$('editHeroes').disabled=busy||!c.characters.length;
  $('startHint').hidden=!!c.journal.length;$('rollPanel').hidden=!c.pending;
- if(c.pending){const p=c.pending,h=c.characters.find(x=>x.id===p.characterId),bonus=p.kind==='death'?0:p.kind==='save'?h.saves[p.skill]:h.bonuses[p.skill];$('rollTitle').textContent=`${h.name} · ${p.kind==='save'?'Спасбросок: ':p.kind==='death'?'От смерти: ':''}${skills[p.skill]} · Сл ${p.dc}`;$('rollStakes').textContent=`${p.reason}. ${p.stakes}`;$('rollMath').textContent=`${p.mode==='advantage'?'Два d20, больший':p.mode==='disadvantage'?'Два d20, меньший':'d20'} ${bonus>=0?'+':''}${bonus} → итог`;$('secondDieLabel').hidden=!p.mode||p.mode==='normal';$('raw2').required=!$('secondDieLabel').hidden;if($('raw').dataset.pending!==JSON.stringify(p)){$('raw').value='';$('raw2').value='';$('raw').dataset.pending=JSON.stringify(p);}}
+ if(c.pending){const p=c.pending,h=c.characters.find(x=>x.id===p.characterId),bonus=p.kind==='death'?0:p.kind==='save'?h.saves[p.skill]:h.bonuses[p.skill];$('rollTitle').textContent=`${h.name} · ${p.kind==='save'?'Спасбросок: ':p.kind==='death'?'От смерти: ':''}${skills[p.skill]} · Сл ${p.dc}`;$('rollStakes').textContent=`${p.reason}. ${p.stakes}`;$('rollMath').textContent=`${p.mode==='advantage'?'Два d20, больший':p.mode==='disadvantage'?'Два d20, меньший':'d20'} ${bonus>=0?'+':''}${bonus} → итог`;$('secondDieLabel').hidden=!p.mode||p.mode==='normal';$('raw2').required=!$('secondDieLabel').hidden;if($('roll3dDiceBtn')){$('roll3dDiceBtn').disabled=busy;$('roll3dDiceBtn').textContent=p.mode==='advantage'||p.mode==='disadvantage'?(getLanguage()==='en'?'🎲 Roll 2× 3D d20':'🎲 Бросить 2× 3D d20 на столе'):(getLanguage()==='en'?'🎲 Roll 3D d20 on Table':'🎲 Бросить 3D d20 на столе');}if($('raw').dataset.pending!==JSON.stringify(p)){$('raw').value='';$('raw2').value='';$('raw').dataset.pending=JSON.stringify(p);if($('rollDice3dMount'))$('rollDice3dMount').hidden=true;if($('roll3dResultHint'))$('roll3dResultHint').textContent='';}}
  $('actionProposals').innerHTML=(c.actionProposals||[]).map((p,i)=>`<div class="proposal"><strong>Действие ${i+1}</strong><p>${esc(actionDescription(p.action,c))}</p><button data-action-proposal="${p.id}" data-accept="yes">Подтвердить</button><button data-action-proposal="${p.id}" data-accept="no">Отклонить</button><small>Голосом: «подтверждаю действие${c.actionProposals.length>1?' '+(i+1):''}»</small></div>`).join('');
  $('proposals').innerHTML=c.proposals.map(p=>`<div class="proposal">${esc(c.characters.find(x=>x.id===p.characterId)?.name)}: HP ${p.hpDelta>0?'+':''}${p.hpDelta}. ${esc(p.reason)}<br><button data-proposal="${p.id}" data-accept="yes">✓ Применить</button><button data-proposal="${p.id}" data-accept="no">Отклонить</button></div>`).join('');
  $('reactionPanel').hidden=!c.reaction;if(c.reaction){$('reactionPrompt').textContent=c.reaction.prompt;$('reactionStakes').textContent=c.reaction.stakes;}
@@ -282,7 +294,16 @@ async function cancelDelivery(){
  deliveryCancel=api('delivery',{id:campaignId,deliveryId:d.id,action:'interrupt'}).then(next=>{if(activeId===campaignId){state=next;render();}}).catch(e=>toast(e.message)).finally(()=>{deliveryCancel=null;});
  return deliveryCancel;
 }
+async function finishDelivery(){
+ const c=current(),d=c?.delivery;if(!d)return;
+ const campaignId=c.id;
+ try{
+  const next=await api('delivery',{id:campaignId,deliveryId:d.id,action:'finish'});
+  if(activeId===campaignId){state=next;render();}
+ }catch(e){toast(e.message);}
+}
 function haltNarration(){deliveryRun++;stopVoice();return cancelDelivery();}
+function completeNarrationNow(){deliveryRun++;stopVoice();interruptionActive=false;return finishDelivery();}
 async function playDelivery(){
  if(deliveryPlaying)return;
  deliveryPlaying=true;
@@ -294,7 +315,7 @@ async function playDelivery(){
   $('status').textContent=`Мастер говорит · часть ${d.index+1}/${d.total} · пробел — перебить`;
   const ok=await speak(d.text,null,{key:d.id+':'+d.index,nextKey:d.id+':'+(d.index+1),nextText:d.nextText});
   if(run!==deliveryRun)return;
-  if(!ok){await cancelDelivery();return;}
+  if(!ok){await finishDelivery();return;}
   try{const next=await api('delivery',{id:campaignId,deliveryId:d.id,index:d.index,action:'ack'});if(run!==deliveryRun)return;state=next;render();$('journal').lastElementChild?.scrollIntoView({block:'end'});}
   catch(e){toast(e.message);await haltNarration();return;}
  }
@@ -302,7 +323,10 @@ async function playDelivery(){
 }
 async function turn(data,{keepDraft=false}={}){
  if(busy)return;
- await haltNarration();const voiceAtStart=speechVersion;setBusy(true);let shouldPlay=false;
+ const inSessionZero=Boolean(current()?.sessionZero&&!current().sessionZero.complete);
+ if(current()?.delivery&&(!interruptionActive||inSessionZero))await completeNarrationNow();
+ else await haltNarration();
+ const voiceAtStart=speechVersion;setBusy(true);let shouldPlay=false;
  try{
   const turnStarted=performance.now();const sendingInterrupted=interruptionActive;interruptionActive=false;
   if(state?.config?.vision!=='off'&&visionStream)captureVisionFrame().catch(()=>{});
@@ -614,6 +638,29 @@ $('characters').onkeydown=e=>{if(e.key==='Enter')e.target.click();};
 $('speaker').onchange=e=>{selectedId=e.target.value;render();};
 $('send').onclick=async()=>{const text=$('message').value;if(current()?.sessionZero&&!current().sessionZero.complete){await turn({text});return;}if(await handleTableSpeech(text))$('message').value='';else await turn({text});};
 $('begin').onclick=()=>turn({text:'Опиши стартовую сцену, учитывая материалы кампании. Не продолжай за игроков.'});
+if($('roll3dDiceBtn'))$('roll3dDiceBtn').onclick=async()=>{
+ const c=current(),p=c?.pending;if(!p||busy)return;
+ const btn=$('roll3dDiceBtn');
+ btn.disabled=true;
+ ambientEngine.playDiceSound();
+ playSfx('dice');
+ try{
+  const rolled=await rollDiceInTray($('rollDice3dMount'),{mode:p.mode||'normal',onBounce:()=>playSfx('dice')});
+  $('raw').value=String(rolled[0]);
+  if(rolled.length===2&&!$('secondDieLabel').hidden)$('raw2').value=String(rolled[1]);
+  const chosen=rolled.length===2?(p.mode==='disadvantage'?Math.min(rolled[0],rolled[1]):Math.max(rolled[0],rolled[1])):rolled[0];
+  if(chosen===20)playSfx('crit');
+  else if(chosen===1)playSfx('fumble');
+  const h=c.characters.find(x=>x.id===p.characterId);
+  const bonus=p.kind==='death'?0:p.kind==='save'?(h?.saves?.[p.skill]??0):(h?.bonuses?.[p.skill]??0);
+  const total=chosen+bonus;
+  const verdict=total>=p.dc?(getLanguage()==='en'?'Success':'Успех'):(getLanguage()==='en'?'Fail':'Провал');
+  $('rollMath').textContent=`d20 ${rolled.length===2?`[${rolled.join(', ')}] → ${chosen}`:chosen} ${bonus>=0?'+':'−'} ${Math.abs(bonus)} = ${total} / Сл ${p.dc} (${verdict})`;
+  if($('roll3dResultHint'))$('roll3dResultHint').textContent=chosen===20?'✦ Натуральная 20! Нажмите «Подтвердить бросок»':chosen===1?'☠ Единица на грани! Нажмите «Подтвердить бросок»':'Кубик лёг на грань '+chosen+' · нажмите «Подтвердить бросок»';
+ }finally{
+  btn.disabled=busy;
+ }
+};
 $('rollForm').onsubmit=e=>{
   e.preventDefault();
   ambientEngine.playDiceSound();
@@ -721,6 +768,15 @@ $('demoVoiceBtn')?.addEventListener('click',async()=>{
  }catch(e){toast(e.message);}
 });
 $('journal').onclick=e=>{const undoBtn=e.target.closest('[data-undo-turn]');if(undoBtn){$('undo')?.click();return;}const art=e.target.closest('[data-suggest-image]');if(art){const suggestion=current().journal.find(x=>x.id===art.dataset.suggestImage)?.illustrationSuggestion;if(suggestion)openIllustrations(suggestion);return;}const b=e.target.closest('[data-replay]');if(b)replayEntry(current().journal[Number(b.dataset.replay)].text);};$('stopVoice').onclick=()=>interruptMaster();
+if($('skipVoiceBtn'))$('skipVoiceBtn').onclick=()=>completeNarrationNow();
+async function completeSessionZeroFromUi(){
+ const c=current();if(!c||busy||!c.sessionZero||c.sessionZero.complete)return;
+ await completeNarrationNow();
+ await tableActions([{type:'session.complete',commit:'resolved',reason:'Игроки завершили нулевую сессию'}]);
+ toast(getLanguage()==='en'?'Adventure started! Session Zero complete.':'Приключение началось! Нулевая сессия завершена.');
+}
+if($('completeSessionZeroBtn'))$('completeSessionZeroBtn').onclick=completeSessionZeroFromUi;
+if($('headerCompleteSzBtn'))$('headerCompleteSzBtn').onclick=completeSessionZeroFromUi;
 function interruptMaster({focus=true}={}){
  pauseReactionClock();liveVoice.interrupt();haltNarration();interruptionActive=true;
  if(busy){$('status').textContent='Озвучка остановлена. Дождитесь ответа, затем вмешайтесь.';return;}
@@ -856,7 +912,7 @@ const ambientMic=new ContinuousMic({
  onEnd(chunks,rate,timing){ambientEngine.setDucked(false);if(voiceQueue.length>=3){stopListening();toast('Накопилось несколько реплик. Микрофон остановлен: дождитесь обработки.');return;}voiceQueue.push({chunks,rate,endedAt:timing?.endedAt??performance.now(),campaignId:activeId,selectedId,epoch:voiceEpoch});drainVoiceQueue();}
 });
 function renderListening(){
- const continuous=state?.config.listeningMode==='continuous'||state?.config.voicePipeline==='live';$('mic').hidden=continuous;$('stopVoice').hidden=!voiceActive&&!interruptionActive;$('listeningMode').value=state?.config.listeningMode||'ptt';$('listeningMode').disabled=busy||recording||recordStarting;
+ const continuous=state?.config.listeningMode==='continuous'||state?.config.voicePipeline==='live';$('mic').hidden=continuous;$('stopVoice').hidden=!voiceActive&&!interruptionActive;if($('skipVoiceBtn'))$('skipVoiceBtn').hidden=!(voiceActive&&current()?.delivery);$('listeningMode').value=state?.config.listeningMode||'ptt';$('listeningMode').disabled=busy||recording||recordStarting;
  $('mic').setAttribute('aria-label',continuous?'Перебить мастера: пробел':'Говорить: удерживайте пробел или кнопку');$('mic').querySelector('small').textContent=continuous?'ПЕРЕБИТЬ':'ПРОБЕЛ';
  $('liveMicPanel').hidden=!continuous;
  const live=state.config.voicePipeline==='live';if(live){$('liveMicHint').textContent='OpenAI Live + Luna · около $0,05/мин подключения + текстовая модель';$('listenState').textContent=liveVoice.active?'● OpenAI Live · микрофон включён':'Live выключен';}
@@ -1386,9 +1442,19 @@ function renderHudMap(){
  renderTabletopBoard($('hudBoardCanvas'), {
   map: activeMap,
   characters: c.characters || [],
+  images: c.images || [],
   initiative: c.initiative || null,
   interactive: true,
   zoomFit: mapZoomMode === 'fit',
+  onBoardDiceRolled: val => {
+   ambientEngine.playDiceSound();
+   if (val === 20) playSfx('crit');
+   else if (val === 1) playSfx('fumble');
+   else playSfx('dice');
+   if (c.pending && $('raw') && !$('raw').value) {
+    $('raw').value = String(val);
+   }
+  },
   onGenerateMap: () => requestMapGeneration('', 'tactical'),
   onMoveToken: async (tokenId, x, y, m) => {
    try {

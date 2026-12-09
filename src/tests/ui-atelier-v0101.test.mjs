@@ -11,6 +11,7 @@ import { cachedCampaignContext } from '../openai-context.mjs';
 import { readResponseStream } from '../response-stream.mjs';
 import { generate, defaults } from '../providers.mjs';
 import { buildSystem } from '../prompts.mjs';
+import { createD20GeometryAndFaces, quaternionForFaceUp } from '../public/dice3d.mjs';
 
 const SRC_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -64,7 +65,7 @@ test('v0.10.1 macOS Vision priority & live server UI assets respond 200', async 
     fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   });
 
-  for (const p of ['/', '/studio.css', '/app.js', '/i18n.mjs', '/board']) {
+  for (const p of ['/', '/studio.css', '/app.js', '/i18n.mjs', '/board', '/three.mjs', '/board3d.mjs', '/dice3d.mjs']) {
     const r = await fetch(`${baseUrl}${p}`);
     assert.equal(r.status, 200, `Expected 200 for ${p}`);
   }
@@ -227,4 +228,154 @@ test('v0.10.1 Session Zero full DM control: >25 ops, assisted override, hero.cre
   assert.equal(c.maps[0].tokens[0].characterId, c.characters[0].id);
   assert.equal(c.dm.world.length, 24);
   assert.equal(c.sessionZero.complete, true);
+});
+
+test('v0.10.1 gameplay bugfixes: map editor with hero tokens, river/altar/npc/marker preservation, combat HP sync & dead-skip, LAN RAG', async (t) => {
+  const serverSource = await fs.readFile(path.join(SRC_DIR, 'server.mjs'), 'utf8');
+  assert.ok(serverSource.includes('{roll,isWhisper,ragStore:campaignStore.rag}'), 'LAN /api/player/turn must pass ragStore');
+
+  const html = await fs.readFile(path.join(SRC_DIR, 'public/index.html'), 'utf8');
+  assert.ok(html.includes('id="completeSessionZeroBtn"'));
+  assert.ok(html.includes('id="headerCompleteSzBtn"'));
+  assert.ok(html.includes('id="skipVoiceBtn"'));
+  assert.ok(html.includes('id="roll3dDiceBtn"'));
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'skazitel-bugfixes-'));
+  const token = 'bugfix-test-token';
+  const serverProc = spawn(process.execPath, [path.join(SRC_DIR, 'server.mjs')], {
+    cwd: path.dirname(SRC_DIR),
+    env: { ...process.env, PORT: '0', SKAZITEL_DATA: dir, SKAZITEL_TOKEN: token }
+  });
+
+  const baseUrl = await new Promise((resolve, reject) => {
+    let buf = '';
+    const timer = setTimeout(() => reject(new Error('Server timeout: ' + buf)), 10000);
+    serverProc.stdout.on('data', d => {
+      buf += d.toString();
+      const m = buf.match(/SKAZITEL_URL=(http:\/\/127\.0\.0\.1:\d+)\r?\n/);
+      if (m) { clearTimeout(timer); resolve(m[1]); }
+    });
+    serverProc.stderr.on('data', d => { buf += d.toString(); });
+  });
+
+  t.after(() => {
+    serverProc.kill('SIGTERM');
+    fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
+
+  const post = async (route, body) => {
+    const r = await fetch(`${baseUrl}/api/${route}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+      body: JSON.stringify(body)
+    });
+    const data = await r.json();
+    assert.equal(r.status, 200, `POST /api/${route} failed: ${JSON.stringify(data)}`);
+    return data;
+  };
+
+  // 1. Create campaign with a hero and a map linking characterId
+  const created = await post('create', {
+    name: 'Проверка карты и боя',
+    edition: '2024',
+    characters: [{ name: 'Теон', className: 'Artificer', level: 4, maxHp: 31, hp: 31, ac: 15 }]
+  });
+  const cid = created.activeId;
+  const heroId = created.campaigns[0].characters[0].id;
+
+  await post('actions', {
+    id: cid,
+    actions: [{
+      type: 'map.update',
+      map: {
+        id: 'm1',
+        name: 'Руины у реки',
+        width: 12,
+        height: 10,
+        tokens: [
+          { id: 'tok-hero', label: 'Теон', characterId: heroId, kind: 'hero', x: 2, y: 2 },
+          { id: 'tok-ogre', label: 'Огр-страж', kind: 'enemy', hp: 59, maxHp: 59, ac: 11, x: 6, y: 4 }
+        ]
+      }
+    }]
+  });
+
+  // 2. Edit terrain ('river' & 'altar') and upsert 'npc' & 'marker' tokens while hero token is present
+  await post('map/token', { id: cid, mapId: 'm1', action: 'terrain', terrainCell: { x: 4, y: 4, type: 'river' } });
+  const afterAltar = await post('map/token', { id: cid, mapId: 'm1', action: 'terrain', terrainCell: { x: 5, y: 5, type: 'altar' } });
+  assert.ok(afterAltar.map.terrain.some(c => c.x === 4 && c.y === 4 && c.type === 'river'));
+  assert.ok(afterAltar.map.terrain.some(c => c.x === 5 && c.y === 5 && c.type === 'altar'));
+
+  const afterNpc = await post('map/token', {
+    id: cid,
+    mapId: 'm1',
+    action: 'upsert',
+    token: { id: 'tok-npc', label: 'Староста', kind: 'npc', x: 3, y: 3 }
+  });
+  const afterMarker = await post('map/token', {
+    id: cid,
+    mapId: 'm1',
+    action: 'upsert',
+    token: { id: 'tok-flag', label: 'Тайник', kind: 'marker', x: 8, y: 7 }
+  });
+  assert.equal(afterNpc.map.tokens.find(t => t.id === 'tok-npc')?.kind, 'npc');
+  assert.equal(afterMarker.map.tokens.find(t => t.id === 'tok-flag')?.kind, 'marker');
+
+  // 3. Start combat from map tokens -> must preserve Ogre's 59 HP and AC 11 (not reset to 15/12!)
+  await post('map/token', {
+    id: cid,
+    mapId: 'm1',
+    action: 'upsert',
+    token: { id: 'tok-gob', label: 'Гоблин', kind: 'enemy', hp: 7, maxHp: 7, ac: 13, x: 7, y: 4 }
+  });
+
+  const started = await post('combat/start', { id: cid, heroRolls: { [heroId]: 20 } });
+  const ogreCb = started.initiative.combatants.find(x => x.id === 'tok-ogre');
+  const gobCb = started.initiative.combatants.find(x => x.id === 'tok-gob');
+  assert.equal(ogreCb.hp, 59);
+  assert.equal(ogreCb.ac, 11);
+  assert.equal(gobCb.hp, 7);
+
+  // Advance until it's hero's turn, kill Goblin, verify map token HP syncs to 0 & combat/next skips dead Goblin
+  let cur = started.initiative.combatants[started.initiative.turnIndex];
+  while (cur.id !== heroId) {
+    const nxt = await post('combat/next', { id: cid });
+    cur = nxt.current;
+  }
+  await post('combat/attack', {
+    id: cid,
+    actorId: heroId,
+    targetId: 'tok-gob',
+    rolls: [19],
+    attackBonus: 6,
+    damage: 12,
+    label: 'Выстрел из пушки'
+  });
+
+  const stAfterKill = await (await fetch(`${baseUrl}/api/state`, { headers: { 'x-app-token': token } })).json();
+  const mapGob = stAfterKill.campaigns[0].maps[0].tokens.find(t => t.id === 'tok-gob');
+  assert.equal(mapGob.hp, 0, 'Enemy map token HP must sync after combat damage');
+
+  // Next 3 turns must cycle only between living Hero and living Ogre, never landing on 0-HP Goblin
+  for (let i = 0; i < 3; i++) {
+    const nxt = await post('combat/next', { id: cid });
+    assert.notEqual(nxt.current.id, 'tok-gob', 'combat/next must skip defeated 0-HP combatants');
+  }
+});
+
+test('v0.10.1 3D d20 geometry: all 20 faces mapped, opposite faces sum to 21, and quaternionForFaceUp aligns exact face to +Y', () => {
+  const { faceMap } = createD20GeometryAndFaces(0.72);
+  assert.equal(faceMap.size, 20);
+
+  for (let v = 1; v <= 20; v++) {
+    assert.ok(faceMap.has(v), `Missing d20 face ${v}`);
+    const f = faceMap.get(v);
+    const opp = faceMap.get(21 - v);
+    // Opposite faces on an icosahedron have anti-parallel outward normals (dot ≈ -1)
+    assert.ok(f.normal.dot(opp.normal) < -0.999, `Faces ${v} and ${21 - v} must be opposite`);
+
+    const q = quaternionForFaceUp(faceMap, v, 0.15);
+    const worldNormal = f.normal.clone().applyQuaternion(q);
+    assert.ok(Math.abs(worldNormal.x) < 1e-5 && Math.abs(worldNormal.z) < 1e-5 && worldNormal.y > 0.99999, `Face ${v} did not align upward: ${JSON.stringify(worldNormal)}`);
+  }
 });
